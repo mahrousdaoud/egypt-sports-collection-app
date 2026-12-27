@@ -15,8 +15,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/students/$(request.auth.uid)).data;
     }
 
+    function isNotBlocked() {
+      return signedIn() && (!profileExists() || myProfile().blocked != true);
+    }
+
     function isSuperAdmin() {
-      return signedIn() &&
+      return signedIn() && isNotBlocked() &&
         (
           request.auth.token.email == 'shadydawoud577@gmail.com' ||
           (profileExists() && myProfile().isAdmin == true)
@@ -24,102 +28,150 @@ service cloud.firestore {
     }
 
     function isTeamAdminOf(teamId) {
-      return signedIn() && teamId != null &&
-        exists(/databases/$(database)/documents/teams/$(teamId)) &&
+      return signedIn() && isNotBlocked() && teamId != null &&
         (
-          (get(/databases/$(database)/documents/teams/$(teamId)).data.adminIds != null &&
+          (exists(/databases/$(database)/documents/teams/$(teamId)) &&
+           get(/databases/$(database)/documents/teams/$(teamId)).data.adminIds != null &&
            request.auth.uid in get(/databases/$(database)/documents/teams/$(teamId)).data.adminIds) ||
-          (profileExists() && myProfile().adminTeamIds != null && request.auth.uid in myProfile().adminTeamIds) ||
+          (profileExists() && myProfile().adminTeamIds != null && teamId in myProfile().adminTeamIds) ||
           (profileExists() && myProfile().adminTeamId != null && myProfile().adminTeamId == teamId)
         );
     }
 
     function isSchoolAdminOf(schoolId) {
-      return signedIn() && schoolId != null &&
-        exists(/databases/$(database)/documents/schools/$(schoolId)) &&
+      return signedIn() && isNotBlocked() && schoolId != null &&
         (
-          (get(/databases/$(database)/documents/schools/$(schoolId)).data.adminIds != null &&
+          (exists(/databases/$(database)/documents/schools/$(schoolId)) &&
+           get(/databases/$(database)/documents/schools/$(schoolId)).data.adminIds != null &&
            request.auth.uid in get(/databases/$(database)/documents/schools/$(schoolId)).data.adminIds) ||
-          (profileExists() && myProfile().adminSchoolIds != null && request.auth.uid in myProfile().adminSchoolIds)
+          (profileExists() && myProfile().adminSchoolIds != null && schoolId in myProfile().adminSchoolIds)
+        );
+    }
+
+    function isPledgeOfficerOf(teamId) {
+      return signedIn() && isNotBlocked() && teamId != null &&
+        profileExists() && myProfile().pledgeOfficerTeamIds != null &&
+        teamId in myProfile().pledgeOfficerTeamIds;
+    }
+
+    function isWarehouseMember() {
+      return signedIn() && isNotBlocked() && profileExists() &&
+        (
+          (myProfile().committees != null && 'warehouse' in myProfile().committees) ||
+          (myProfile().adminTeamIds != null && myProfile().adminTeamIds.size() > 0) ||
+          isSuperAdmin()
         );
     }
 
     match /students/{studentId} {
-      allow read: if signedIn() &&
+      // أقصى درجات الأمان: محدش يشوف بيانات أي شخص تاني غيره، أو السوبر أدمن، أو أدمن فريقه، أو أدمن مدرسته، أو مسؤول تعهد فريقه
+      allow read: if signedIn() && isNotBlocked() &&
         (request.auth.uid == studentId ||
          isSuperAdmin() ||
          isTeamAdminOf(resource.data.teamId) ||
-         isSchoolAdminOf(resource.data.schoolId));
+         isSchoolAdminOf(resource.data.schoolId) ||
+         isPledgeOfficerOf(resource.data.teamId));
 
       allow create: if signedIn() &&
         request.auth.uid == studentId &&
         request.resource.data.isAdmin == (request.auth.token.email == 'shadydawoud577@gmail.com') &&
-        (
-          request.resource.data.adminTeamIds.size() == 0 ||
-          (
-            request.resource.data.accountRole == 'leader' &&
-            request.resource.data.adminTeamIds.size() == 1 &&
-            request.resource.data.adminTeamIds[0] == request.resource.data.teamId
-          )
-        );
+        request.resource.data.adminTeamIds.size() == 0 &&
+        request.resource.data.adminSchoolIds.size() == 0 &&
+        request.resource.data.blocked != true;
 
       allow update: if isSuperAdmin() ||
         (
           isTeamAdminOf(resource.data.teamId) &&
           request.resource.data.teamId == resource.data.teamId &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name','phone','region','age','gender','contribution','photoURL','paidMonths','points'
+            'name','phone','whatsapp','birthDate','region','age','gender',
+            'contribution','photoURL','paidMonths','points','memberStatus',
+            'memberType','committees','schoolId','schoolName'
           ])
         ) ||
         (
           isSchoolAdminOf(resource.data.schoolId) &&
           request.resource.data.schoolId == resource.data.schoolId &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name','phone','region','age','gender','contribution','photoURL','paidMonths','points'
+            'name','phone','whatsapp','birthDate','region','age','gender',
+            'contribution','photoURL','paidMonths','points','memberStatus',
+            'memberType','committees'
           ])
         ) ||
         (
-          signedIn() && request.auth.uid == studentId &&
+          isPledgeOfficerOf(resource.data.teamId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidMonths'])
+        ) ||
+        (
+          signedIn() && isNotBlocked() && request.auth.uid == studentId &&
           request.resource.data.isAdmin == resource.data.isAdmin &&
+          request.resource.data.blocked == resource.data.blocked &&
           request.resource.data.adminTeamIds == resource.data.adminTeamIds &&
           request.resource.data.adminSchoolIds == resource.data.adminSchoolIds &&
+          request.resource.data.pledgeOfficerTeamIds == resource.data.pledgeOfficerTeamIds &&
           request.resource.data.paidMonths == resource.data.paidMonths &&
           request.resource.data.email == resource.data.email &&
           request.resource.data.createdAt == resource.data.createdAt &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name','phone','region','age','gender','contribution','schoolId','schoolName','photoURL'
+            'name','phone','whatsapp','birthDate','region','age','gender',
+            'contribution','schoolId','schoolName','photoURL','memberStatus',
+            'memberType','committees','requestedAdminTeamId','requestedAdminTeamName',
+            'leaderApprovalStatus','lastBirthdayGreetingYear'
           ])
         );
 
-      allow delete: if isSuperAdmin() ||
-        isTeamAdminOf(resource.data.teamId) ||
-        isSchoolAdminOf(resource.data.schoolId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // بيانات عامة آمنة لأعياد الميلاد فقط (الاسم والفريق والصورة والشهر واليوم بدون أي بيانات خاصة)
+    match /publicBirthdays/{userId} {
+      allow read: if isNotBlocked();
+      allow create, update: if isNotBlocked() && (request.auth.uid == userId || isSuperAdmin());
+      allow delete: if isSuperAdmin() || request.auth.uid == userId;
+    }
+
+    // تهاني عيد الميلاد الخاصة (لا يراها إلا المرسل وصاحب عيد الميلاد فقط!)
+    match /birthdayGreetings/{greetingId} {
+      allow read: if isNotBlocked() &&
+        (resource.data.toUserId == request.auth.uid || resource.data.fromUserId == request.auth.uid);
+      allow create: if isNotBlocked() && request.resource.data.fromUserId == request.auth.uid;
+      allow delete: if isNotBlocked() &&
+        (resource.data.toUserId == request.auth.uid || resource.data.fromUserId == request.auth.uid || isSuperAdmin());
+    }
+
+    // القادة (يعرض للجميع، والتعديل والإضافة والحذف للسوبر أدمن فقط)
+    match /leaderProfiles/{leaderId} {
+      allow read: if isNotBlocked();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // المخزن (يعرض للجميع للبحث، والإدارة للسوبر أدمن وأدمن الفرق ولجنة المخزن)
+    match /inventory/{itemId} {
+      allow read: if isNotBlocked();
+      allow create, update, delete: if isWarehouseMember();
     }
 
     match /teams/{teamId} {
-      allow read: if signedIn();
+      allow read: if isNotBlocked();
       allow create, delete: if isSuperAdmin();
       allow update: if isSuperAdmin() ||
         (
-          signedIn() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminIds']) &&
-          request.resource.data.adminIds.hasAll(resource.data.adminIds)
+          (isTeamAdminOf(teamId) || isPledgeOfficerOf(teamId)) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cashNumber','instapayAddress'])
         );
     }
 
     match /schools/{schoolId} {
-      allow read: if signedIn();
+      allow read: if isNotBlocked();
       allow create, update, delete: if isSuperAdmin();
     }
 
     match /meetings/{meetingId} {
-      allow read: if signedIn();
-
+      allow read: if isNotBlocked();
       allow create: if isSuperAdmin() ||
         (request.resource.data.teamId != null && isTeamAdminOf(request.resource.data.teamId)) ||
         (request.resource.data.teamId == null && profileExists() && myProfile().adminTeamIds.size() > 0) ||
         (request.resource.data.schoolId != null && isSchoolAdminOf(request.resource.data.schoolId));
-
       allow update, delete: if isSuperAdmin() ||
         (resource.data.teamId != null && isTeamAdminOf(resource.data.teamId)) ||
         (resource.data.teamId == null && profileExists() && myProfile().adminTeamIds.size() > 0) ||
@@ -127,22 +179,20 @@ service cloud.firestore {
     }
 
     match /attendanceRecords/{recordId} {
-      allow read: if signedIn() &&
+      allow read: if isNotBlocked() &&
         (isSuperAdmin() || request.auth.uid == resource.data.studentId ||
          isTeamAdminOf(resource.data.teamId) || isSchoolAdminOf(resource.data.schoolId));
-
       allow create, update: if isSuperAdmin() ||
         isTeamAdminOf(request.resource.data.teamId) ||
         isSchoolAdminOf(request.resource.data.schoolId);
     }
 
     match /availability/{recordId} {
-      allow read: if signedIn() &&
+      allow read: if isNotBlocked() &&
         (request.auth.uid == resource.data.studentId ||
          isSuperAdmin() || isTeamAdminOf(resource.data.teamId) ||
          isSchoolAdminOf(resource.data.schoolId));
-
-      allow create, update: if signedIn() &&
+      allow create, update: if isNotBlocked() &&
         (
           (request.auth.uid == request.resource.data.studentId &&
            request.resource.data.teamId == myProfile().teamId) ||
@@ -153,34 +203,33 @@ service cloud.firestore {
     }
 
     match /teamPosts/{postId} {
-      allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.authorId == request.auth.uid;
-      allow update, delete: if signedIn() &&
+      allow read: if isNotBlocked();
+      allow create: if isNotBlocked() && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if isNotBlocked() &&
         (request.auth.uid == resource.data.authorId || isSuperAdmin() || isTeamAdminOf(resource.data.teamId));
     }
 
     match /notifications/{notifId} {
-      allow read: if signedIn();
-      allow create: if signedIn();
-      allow update: if signedIn() &&
+      allow read: if isNotBlocked();
+      allow create: if isNotBlocked();
+      allow update: if isNotBlocked() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
       allow delete: if isSuperAdmin();
     }
 
     match /excuses/{excuseId} {
-      allow read: if signedIn() &&
+      allow read: if isNotBlocked() &&
         (request.auth.uid == resource.data.studentId ||
+         isSuperAdmin() ||
          isTeamAdminOf(resource.data.teamId) ||
          isSchoolAdminOf(resource.data.schoolId));
-
-      allow create: if signedIn() &&
+      allow create: if isNotBlocked() &&
         request.resource.data.studentId == request.auth.uid &&
         profileExists() &&
         request.resource.data.teamId == myProfile().teamId;
-
-      allow update: if
+      allow update: if isNotBlocked() &&
         (
-          (isTeamAdminOf(resource.data.teamId) || isSchoolAdminOf(resource.data.schoolId)) &&
+          (isSuperAdmin() || isTeamAdminOf(resource.data.teamId) || isSchoolAdminOf(resource.data.schoolId)) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','adminReply'])
         );
     }

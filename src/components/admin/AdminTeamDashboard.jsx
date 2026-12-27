@@ -1,107 +1,248 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
+import {
+  POINTS_PER_ATTENDANCE,
+  formatBirthDateArabic,
+  getTelLink,
+  getWhatsAppLink,
+  isBirthdayThisMonth,
+  isBirthdayToday,
+} from "../../lib/constants";
 
-export default function AdminTeamDashboard() {
-  const { isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
-  const [teams, setTeams] = useState([]);
+export default function AdminTeamDashboard({ onJumpToTab }) {
+  const { isSuperAdmin, adminTeamIds, adminSchoolIds, mergedTeams } = useAuth();
   const [students, setStudents] = useState([]);
   const [meetings, setMeetings] = useState([]);
   const [availability, setAvailability] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+  const [excuses, setExcuses] = useState([]);
   const [selectedTeamFilter, setSelectedTeamFilter] = useState("");
 
-  useEffect(() => onSnapshot(query(collection(db, "teams"), orderBy("name", "asc")), s => setTeams(s.docs.map(d => ({ id: d.id, ...d.data() })))), []);
-
   useEffect(() => {
-    const done = s => setStudents(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    const done = (s) => setStudents(s.docs.map((d) => ({ id: d.id, ...d.data() })));
     if (isSuperAdmin) return onSnapshot(query(collection(db, "students"), orderBy("name", "asc")), done);
     if (adminTeamIds.length > 0) return onSnapshot(query(collection(db, "students"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
     if (adminSchoolIds.length > 0) return onSnapshot(query(collection(db, "students"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
   }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
-  useEffect(() => onSnapshot(query(collection(db, "meetings"), orderBy("date", "asc")), s => setMeetings(s.docs.map(d => ({ id: d.id, ...d.data() })).filter(m => new Date(m.date?.toDate?.() || m.date) >= new Date() && (isSuperAdmin || !m.teamId || adminTeamIds.includes(m.teamId) || adminSchoolIds.includes(m.schoolId))))), [isSuperAdmin, adminTeamIds.join(",")]);
+  useEffect(() => onSnapshot(query(collection(db, "meetings"), orderBy("date", "asc")), (s) =>
+    setMeetings(
+      s.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((m) => new Date(m.date?.toDate?.() || m.date) >= new Date() && (isSuperAdmin || !m.teamId || adminTeamIds.includes(m.teamId) || adminSchoolIds.includes(m.schoolId)))
+    )
+  ), [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
   useEffect(() => {
-    const done = s => setAvailability(s.docs.map(d => d.data()));
+    const done = (s) => setAvailability(s.docs.map((d) => d.data()));
     if (isSuperAdmin) return onSnapshot(collection(db, "availability"), done);
     if (adminTeamIds.length > 0) return onSnapshot(query(collection(db, "availability"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
     if (adminSchoolIds.length > 0) return onSnapshot(query(collection(db, "availability"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
   }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
-  const visible = students
-    .filter(s => isSuperAdmin || adminTeamIds.includes(s.teamId) || adminSchoolIds.includes(s.schoolId))
-    .filter(s => !selectedTeamFilter || s.teamId === selectedTeamFilter);
+  useEffect(() => {
+    const done = (s) => setAttendance(s.docs.map((d) => d.data()));
+    if (isSuperAdmin) return onSnapshot(collection(db, "attendanceRecords"), done);
+    if (adminTeamIds.length > 0) return onSnapshot(query(collection(db, "attendanceRecords"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
+    if (adminSchoolIds.length > 0) return onSnapshot(query(collection(db, "attendanceRecords"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
+  }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
-  const leaders = visible.filter(s => (s.adminTeamIds || []).length > 0 || s.accountRole === "leader");
-  const boys = visible.filter(s => s.gender === "male");
-  const girls = visible.filter(s => s.gender === "female");
-  const old = visible.filter(s => s.memberType === "old");
-  const nw = visible.filter(s => s.memberType === "new");
+  useEffect(() => {
+    const done = (s) => setExcuses(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+    if (isSuperAdmin) return onSnapshot(collection(db, "excuses"), done);
+    if (adminTeamIds.length > 0) return onSnapshot(query(collection(db, "excuses"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
+    if (adminSchoolIds.length > 0) return onSnapshot(query(collection(db, "excuses"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
+  }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
+
+  const currentYear = new Date().getFullYear();
+
+  const visible = students
+    .filter((s) => isSuperAdmin || adminTeamIds.includes(s.teamId) || adminSchoolIds.includes(s.schoolId))
+    .filter((s) => !selectedTeamFilter || s.teamId === selectedTeamFilter);
+
+  const leaders = visible.filter((s) => (s.adminTeamIds || []).length > 0 || !!s.adminTeamId);
+  const oldMembers = visible.filter((s) => s.memberStatus === "old_member");
+  const newMembers = visible.filter((s) => s.memberStatus !== "old_member");
+  const pendingLeaders = students.filter((s) => s.leaderApprovalStatus === "pending");
+  const newExcusesCount = excuses.filter((e) => e.status === "new" && visible.some((s) => s.id === e.studentId)).length;
+
+  const birthdaysToday = visible.filter((s) => isBirthdayToday(s.birthDate));
+  const birthdaysThisMonth = visible.filter((s) => isBirthdayThisMonth(s.birthDate));
+
+  const leaderboard = useMemo(() => {
+    const map = {};
+    attendance.forEach((r) => {
+      const rYear = r.year || (r.meetingDate?.toDate ? r.meetingDate.toDate().getFullYear() : currentYear);
+      if (rYear !== currentYear) return;
+      if (!map[r.studentId]) map[r.studentId] = { present: 0, absent: 0 };
+      if (r.present === true) map[r.studentId].present += 1;
+      else if (r.present === false) map[r.studentId].absent += 1;
+    });
+    return visible
+      .map((s) => {
+        const st = map[s.id] || { present: 0, absent: 0 };
+        return { ...s, present: st.present, absent: st.absent, points: st.present * POINTS_PER_ATTENDANCE };
+      })
+      .sort((a, b) => b.points - a.points)
+      .slice(0, 6);
+  }, [visible, attendance, currentYear]);
+
+  const totalYearPoints = leaderboard.reduce((sum, x) => sum + x.points, 0);
   const next = meetings[0];
-  const av = next ? availability.filter(a => a.eventId === next.id && a.available && visible.some(s => s.id === a.studentId)) : [];
+  const av = next ? availability.filter((a) => a.eventId === next.id && a.available && visible.some((s) => s.id === a.studentId)) : [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {isSuperAdmin && pendingLeaders.length > 0 && (
+        <div className="bg-bad/10 border border-bad/30 rounded-xl2 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="text-xl">🛡️</span>
+            <div>
+              <p className="font-display font-bold text-sm text-teal-950">
+                في {pendingLeaders.length} طلب صلاحية أدمن فريق بانتظار موافقتك
+              </p>
+              <p className="font-body text-xs text-ink/70">
+                {pendingLeaders.map((p) => `${p.name} (${p.requestedAdminTeamName || p.teamName})`).join(" · ")}
+              </p>
+            </div>
+          </div>
+          {onJumpToTab && (
+            <button onClick={() => onJumpToTab("access")} className="bg-teal-900 text-sand-50 px-4 py-2 rounded-xl text-xs font-body font-bold">
+              مراجعة الطلبات ←
+            </button>
+          )}
+        </div>
+      )}
+
       {isSuperAdmin && (
-        <select value={selectedTeamFilter} onChange={e => setSelectedTeamFilter(e.target.value)} className="field-input max-w-sm">
-          <option value="">كل الفرق</option>
-          {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+        <select value={selectedTeamFilter} onChange={(e) => setSelectedTeamFilter(e.target.value)} className="field-input max-w-sm">
+          <option value="">كل الفرق (ديرمواس، ملوي، الجمعية، غروب، شروق...)</option>
+          {mergedTeams.map((t) => <option key={t.id} value={t.id}>فريق {t.name}</option>)}
         </select>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Box l="إجمالي الأعضاء" v={visible.length} />
-        <Box l="قادة الفريق" v={leaders.length} />
-        <Box l="ولاد" v={boys.length} />
-        <Box l="بنات" v={girls.length} />
+        <Box l="أعضاء قدامى" v={oldMembers.length} />
+        <Box l="أدمن الفريق" v={leaders.length} />
+        <Box l={`نقاط ${currentYear}`} v={totalYearPoints} tone="gold" />
+        <Box l="اعتذارات جديدة" v={newExcusesCount} tone={newExcusesCount > 0 ? "bad" : "neutral"} />
       </div>
 
-      {/* قائمة قادة الفريق الحاليين */}
-      <div className="card p-5">
-        <h3 className="font-display font-bold text-teal-950 mb-3">قادة الفريق ({leaders.length})</h3>
-        <div className="flex flex-wrap gap-3">
-          {leaders.map(l => (
-            <div key={l.id} className="flex items-center gap-2 bg-sand-50 border border-gold-500/40 rounded-xl px-3 py-2">
-              {l.photoURL && <img src={l.photoURL} alt="" className="w-8 h-8 rounded-full object-cover border border-gold-500" />}
-              <div>
-                <p className="font-body font-bold text-xs text-teal-950">{l.name}</p>
-                <p className="font-body text-[10px] text-ink/60">فريق {l.teamName}</p>
-              </div>
+      {/* أعياد ميلاد اليوم وهذا الشهر */}
+      {(birthdaysToday.length > 0 || birthdaysThisMonth.length > 0) && (
+        <section className="card p-5 border border-gold-500/40 bg-gold-500/5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display font-bold text-teal-950">🎂 أعياد ميلاد الفريق هذا الشهر ({birthdaysThisMonth.length})</h3>
+            {birthdaysToday.length > 0 && (
+              <span className="text-xs font-body font-bold bg-gold-500 text-teal-950 px-2.5 py-0.5 rounded-full">
+                {birthdaysToday.length} النهاردة 🎉
+              </span>
+            )}
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {birthdaysThisMonth.map((b) => {
+              const today = isBirthdayToday(b.birthDate);
+              const waPhone = b.whatsapp || b.phone;
+              const msg = `كل سنة وإنت طيب يا ${b.name}! 🎂🎉 فريق ${b.teamName} وخدمة الرياضة بمصر بتهنئك بعيد ميلادك وبتتمنى لك سنة مليانة بركة وفرح.`;
+              return (
+                <div key={b.id} className={`rounded-xl p-3 flex items-center justify-between gap-2 border ${today ? "bg-gold-500/20 border-gold-500" : "bg-white border-ink/10"}`}>
+                  <div className="min-w-0">
+                    <p className="font-body font-bold text-xs text-teal-950 truncate">
+                      {today ? "🎉 " : "🎂 "}{b.name}
+                    </p>
+                    <p className="text-[11px] font-body text-ink/60 truncate">{formatBirthDateArabic(b.birthDate)}</p>
+                  </div>
+                  <div className="flex gap-1 shrink-0">
+                    {b.phone && <a href={getTelLink(b.phone)} className="bg-teal-900 text-white px-2 py-1 rounded-lg text-[11px]">📞</a>}
+                    {waPhone && <a href={getWhatsAppLink(waPhone, msg)} target="_blank" rel="noreferrer" className="bg-good text-white px-2 py-1 rounded-lg text-[11px] font-bold">هنّئه 💬</a>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* لوحة الشرف */}
+      <div className="grid md:grid-cols-2 gap-5">
+        <section className="card p-5">
+          <h3 className="font-display font-bold text-teal-950 mb-3">🏆 لوحة الشرف — أعلى التزام ({currentYear})</h3>
+          {leaderboard.length > 0 ? (
+            <div className="space-y-2">
+              {leaderboard.map((m, idx) => (
+                <div key={m.id} className="flex items-center justify-between gap-2 bg-sand-50 rounded-xl px-3 py-2 text-xs font-body">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-display font-extrabold text-teal-900 w-5">{idx + 1}</span>
+                    <div className="min-w-0">
+                      <p className="font-bold text-teal-950 truncate">{m.name}</p>
+                      <p className="text-[10px] text-ink/50">فريق {m.teamName} · {m.present} حضور / {m.absent} غياب</p>
+                    </div>
+                  </div>
+                  <span className="font-display font-extrabold text-gold-600 whitespace-nowrap">{m.points} نقطة</span>
+                </div>
+              ))}
             </div>
-          ))}
-          {leaders.length === 0 && <p className="text-xs font-body text-ink/40">لا يوجد قادة مسجلين بعد.</p>}
-        </div>
-      </div>
-
-      <div className="grid md:grid-cols-2 gap-6">
-        <div className="card p-5">
-          <h3 className="font-display font-bold text-teal-950 mb-4">قديم / جديد</h3>
-          <p className="font-body text-sm">مدرسة قديمة: <b>{old.length}</b></p>
-          <p className="font-body text-sm mt-2">مدرسة جديدة: <b>{nw.length}</b></p>
-        </div>
-        <div className="card p-5">
-          <h3 className="font-display font-bold text-teal-950 mb-3">مين متاح للحدث/اللقاء الجاي؟</h3>
-          {next ? (
-            <>
-              <p className="font-body text-sm text-ink/60 mb-3">{next.title}</p>
-              <div className="flex flex-wrap gap-2">
-                {av.map(a => (
-                  <span key={a.studentId} className="bg-good/10 text-good px-3 py-1.5 rounded-full text-xs font-body font-semibold">
-                    {visible.find(s => s.id === a.studentId)?.name}
-                  </span>
-                ))}
-              </div>
-              {!av.length && <p className="text-sm text-ink/40 font-body">لسه محدش أكد حضوره</p>}
-            </>
           ) : (
-            <p className="text-sm text-ink/40 font-body">مفيش مواعيد قادمة</p>
+            <p className="text-xs font-body text-ink/40">لا توجد نقاط مسجلة بعد.</p>
           )}
-        </div>
+        </section>
+
+        <section className="space-y-4">
+          <div className="card p-5">
+            <h3 className="font-display font-bold text-teal-950 mb-3">أدمن الفريق ({leaders.length})</h3>
+            <div className="flex flex-wrap gap-2">
+              {leaders.map((l) => (
+                <div key={l.id} className="flex items-center gap-2 bg-sand-50 border border-gold-500/40 rounded-xl px-3 py-1.5">
+                  {l.photoURL && <img src={l.photoURL} alt="" className="w-7 h-7 rounded-full object-cover border border-gold-500" />}
+                  <div>
+                    <p className="font-body font-bold text-xs text-teal-950">{l.name}</p>
+                    <p className="font-body text-[10px] text-ink/60">فريق {l.teamName}</p>
+                  </div>
+                </div>
+              ))}
+              {leaders.length === 0 && <p className="text-xs font-body text-ink/40">لا يوجد أدمن مفعّل بعد.</p>}
+            </div>
+          </div>
+
+          <div className="card p-5">
+            <h3 className="font-display font-bold text-teal-950 mb-2">حالة الأعضاء</h3>
+            <p className="font-body text-sm">🏅 أعضاء قدامى: <b>{oldMembers.length}</b></p>
+            <p className="font-body text-sm mt-1">🌱 أعضاء جدد: <b>{newMembers.length}</b></p>
+          </div>
+
+          <div className="card p-5">
+            <h3 className="font-display font-bold text-teal-950 mb-2">مين متاح للقاء الجاي؟</h3>
+            {next ? (
+              <>
+                <p className="font-body text-xs text-ink/60 mb-2">{next.title}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {av.map((a) => (
+                    <span key={a.studentId} className="bg-good/10 text-good px-2.5 py-1 rounded-full text-xs font-body font-semibold">
+                      {visible.find((s) => s.id === a.studentId)?.name}
+                    </span>
+                  ))}
+                </div>
+                {!av.length && <p className="text-xs text-ink/40 font-body">لسه محدش أكد حضوره</p>}
+              </>
+            ) : (
+              <p className="text-xs text-ink/40 font-body">مفيش مواعيد قادمة</p>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   );
 }
-function Box({ l, v }) {
-  return <div className="card p-5 text-center"><p className="font-display font-extrabold text-3xl text-teal-900">{v}</p><p className="font-body text-ink/60 text-sm mt-1">{l}</p></div>;
+
+function Box({ l, v, tone = "neutral" }) {
+  const color = tone === "gold" ? "text-gold-600" : tone === "bad" ? "text-bad" : "text-teal-900";
+  return (
+    <div className="card p-4 text-center">
+      <p className={`font-display font-extrabold text-2xl sm:text-3xl ${color}`}>{v}</p>
+      <p className="font-body text-ink/60 text-xs mt-1">{l}</p>
+    </div>
+  );
 }

@@ -5,7 +5,7 @@ export default function Login() {
   return (
     <div className="min-h-screen bg-white flex items-center justify-center px-6">
       <div className="w-full max-w-md text-center">
-        <img src="/logo.png" alt="شعار خدمة الرياضة بمصر" className="w-32 h-32 mx-auto mb-5 drop-shadow-lg" />
+        <img src="/logo.png" alt="شعار خدمة الرياضة بمصر" className="w-36 h-36 mx-auto mb-5 rounded-2xl bg-white p-2 shadow-xl border border-teal-900/10 object-contain" />
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-teal-950 leading-snug">
           خدمة الرياضة بمصر
         </h1>

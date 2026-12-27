@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { addDoc, collection, doc, onSnapshot, query, where, orderBy, setDoc, updateDoc, Timestamp } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where, orderBy, setDoc, updateDoc, Timestamp } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
+import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
+import Leaders from "./Leaders";
+import Warehouse from "./Warehouse";
 import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
+import {
+  COMMITTEES,
+  POINTS_PER_ATTENDANCE,
+  computeAttendanceStats,
+  daysUntilBirthday,
+  formatArabicDate,
+  formatBirthDateArabic,
+  getCommitteeLabel,
+  isBirthdayToday,
+} from "../lib/constants";
 
 function monthsBetween(startDate, endDate) {
   if (!startDate) return 0;
@@ -14,57 +27,146 @@ function monthsBetween(startDate, endDate) {
 }
 
 export default function StudentDashboard() {
-  const { user, profile, teams, isTeamAdmin, isSuperAdmin } = useAuth();
-  const [meetings, setMeetings] = useState([]);
+  const { user, profile, mergedTeams, mergedSchools, isTeamAdmin, isSuperAdmin, isPendingLeader, updateProfileData } = useAuth();
+  const { t, lang } = useSettings();
+
+  const [activeTab, setActiveTab] = useState("home");
+  const [allMeetings, setAllMeetings] = useState([]);
   const [attendance, setAttendance] = useState([]);
+  const [attendanceFilter, setAttendanceFilter] = useState("all");
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [availability, setAvailability] = useState({});
   const [posts, setPosts] = useState([]);
   const [postText, setPostText] = useState("");
-  const [postImage, setPostImage] = useState(null);
-  const [postScope, setPostScope] = useState("team"); // "team" = فريقي فقط | "all" = كل الفرق
+  const [postFile, setPostFile] = useState(null);
+  const [postScope, setPostScope] = useState("all"); // الكل افتراضياً زي ما طلب المستخدم
   const [posting, setPosting] = useState(false);
   const [excuseOpen, setExcuseOpen] = useState(null);
   const [excuseReason, setExcuseReason] = useState("");
   const [excuses, setExcuses] = useState([]);
   const [showIdCard, setShowIdCard] = useState(false);
+  const [showEditProfile, setShowEditProfile] = useState(false);
   const [updatingAvatar, setUpdatingAvatar] = useState(false);
+
+  // أعياد الميلاد العامة (الاسم والفريق والصورة والشهر واليوم فقط — بدون أي بيانات خاصة)
+  const [publicBirthdays, setPublicBirthdays] = useState([]);
+  const [myGreetings, setMyGreetings] = useState([]);
+  const [wishTarget, setWishTarget] = useState(null);
+  const [wishMessage, setWishMessage] = useState("");
+  const [sendingWish, setSendingWish] = useState(false);
+
+  const TABS = [
+    ["home", t("الرئيسية", "Home"), "🏠"],
+    ["meetings", t("اللقاءات وأحداثنا", "Events"), "📅"],
+    ["attendance", t("حضوري ونقاطي", "Points"), "🏆"],
+    ["community", t("المجموعة", "Group"), "💬"],
+    ["leaders", t("القادة", "Leaders"), "⭐"],
+    ["warehouse", t("المخزن", "Store"), "📦"],
+    ["profile", t("حسابي", "Profile"), "👤"],
+  ];
 
   useEffect(() => {
     if (!profile?.teamId) return;
-    const q = query(collection(db, "meetings"), where("date", ">=", new Date()), orderBy("date", "asc"));
-    return onSnapshot(q, (snap) => setMeetings(snap.docs.map(d => ({id:d.id,...d.data()}))
-      .filter(m => !m.teamId || m.teamId === profile.teamId)));
-  }, [profile?.teamId]);
+    const q = query(collection(db, "meetings"), orderBy("date", "desc"));
+    return onSnapshot(q, (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((m) => !m.teamId || m.teamId === profile.teamId || isSuperAdmin);
+      setAllMeetings(list);
+    });
+  }, [profile?.teamId, isSuperAdmin]);
 
   useEffect(() => {
     if (!user) return;
-    return onSnapshot(query(collection(db,"attendanceRecords"), where("studentId","==",user.uid)),
-      snap => setAttendance(snap.docs.map(d=>d.data())));
+    return onSnapshot(query(collection(db, "attendanceRecords"), where("studentId", "==", user.uid)),
+      (snap) => setAttendance(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
-    return onSnapshot(query(collection(db,"availability"), where("studentId","==",user.uid)),
-      snap => { const map={}; snap.docs.forEach(d=>map[d.data().eventId]=d.data().available); setAvailability(map); });
+    return onSnapshot(query(collection(db, "availability"), where("studentId", "==", user.uid)),
+      (snap) => {
+        const map = {};
+        snap.docs.forEach((d) => { map[d.data().eventId] = d.data().available; });
+        setAvailability(map);
+      });
   }, [user]);
 
   useEffect(() => {
     if (!user || !profile) return;
-    return onSnapshot(query(collection(db,"teamPosts")),
-      snap => {
-        const list = snap.docs
-          .map(d => ({ id: d.id, ...d.data() }))
-          .filter(p => !p.scope || p.scope === "all" || p.teamId === profile.teamId || isSuperAdmin)
-          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-        setPosts(list);
-      });
+    return onSnapshot(query(collection(db, "teamPosts")), (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((p) => !p.scope || p.scope === "all" || p.teamId === profile.teamId || isSuperAdmin)
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+      setPosts(list);
+    });
   }, [user, profile?.teamId, isSuperAdmin]);
 
   useEffect(() => {
     if (!user) return;
-    return onSnapshot(query(collection(db,"excuses"), where("studentId","==",user.uid)),
-      snap => setExcuses(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0))));
+    return onSnapshot(query(collection(db, "excuses"), where("studentId", "==", user.uid)),
+      (snap) => setExcuses(
+        snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+      ));
   }, [user]);
+
+  // أعياد ميلاد اليوم (عامة بدون بيانات خاصة) + تهاني عيد ميلادي الخاصة
+  useEffect(() => {
+    if (!user) return;
+    const now = new Date();
+    const u1 = onSnapshot(
+      query(collection(db, "publicBirthdays"), where("birthMonth", "==", now.getMonth() + 1)),
+      (snap) => {
+        const todayList = snap.docs
+          .map((d) => d.data())
+          .filter((b) => b.birthDay === now.getDate() && b.userId !== user.uid);
+        setPublicBirthdays(todayList);
+      }
+    );
+    const u2 = onSnapshot(
+      query(collection(db, "birthdayGreetings"), where("toUserId", "==", user.uid)),
+      (snap) => {
+        setMyGreetings(
+          snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+        );
+      }
+    );
+    return () => { u1(); u2(); };
+  }, [user?.uid]);
+
+  const meetingsMap = useMemo(() => {
+    const map = {};
+    allMeetings.forEach((m) => { map[m.id] = m; });
+    return map;
+  }, [allMeetings]);
+
+  const upcomingMeetings = useMemo(() => {
+    const now = new Date();
+    return allMeetings
+      .filter((m) => {
+        const d = m.date?.toDate ? m.date.toDate() : new Date(m.date);
+        return d >= now;
+      })
+      .sort((a, b) => (a.date?.toDate?.() || new Date(a.date)) - (b.date?.toDate?.() || new Date(b.date)));
+  }, [allMeetings]);
+
+  const pastEvents = useMemo(() => {
+    const now = new Date();
+    return allMeetings
+      .filter((m) => {
+        const d = m.date?.toDate ? m.date.toDate() : new Date(m.date);
+        return m.type === "event" && d < now;
+      });
+  }, [allMeetings]);
+
+  const yearStats = useMemo(() => computeAttendanceStats(attendance, meetingsMap, selectedYear), [attendance, meetingsMap, selectedYear]);
+  const allTimeStats = useMemo(() => computeAttendanceStats(attendance, meetingsMap, null), [attendance, meetingsMap]);
+
+  const birthdayToday = isBirthdayToday(profile?.birthDate);
+  const daysToBirthday = daysUntilBirthday(profile?.birthDate);
 
   const handleAvatarUpdate = async (e) => {
     const file = e.target.files?.[0];
@@ -74,7 +176,7 @@ export default function StudentDashboard() {
       const url = await uploadProfileAvatar(file, user.uid);
       await updateDoc(doc(db, "students", user.uid), { photoURL: url });
     } catch (err) {
-      alert("تعذر تحديث الصورة: " + err.message);
+      alert(t("تعذر تحديث الصورة: ", "Failed to update photo: ") + err.message);
     } finally {
       setUpdatingAvatar(false);
     }
@@ -83,29 +185,38 @@ export default function StudentDashboard() {
   const toggleAvailability = async (meetingId) => {
     const current = !!availability[meetingId];
     try {
-      await setDoc(doc(db,"availability",`${meetingId}_${user.uid}`), {
-        eventId: meetingId, studentId: user.uid, teamId: profile.teamId, schoolId: profile.schoolId || null, available: !current, updatedAt: Timestamp.now()
+      await setDoc(doc(db, "availability", `${meetingId}_${user.uid}`), {
+        eventId: meetingId,
+        studentId: user.uid,
+        teamId: profile.teamId,
+        schoolId: profile.schoolId || null,
+        available: !current,
+        updatedAt: Timestamp.now(),
       });
     } catch (err) {
-      alert("حصل خطأ ومقدرناش نأكد حضورك، جرب تاني: " + err.message);
+      alert(err.message);
     }
   };
 
   const publishPost = async (e) => {
     e.preventDefault();
-    if (!postText.trim() && !postImage) return;
+    if (!postText.trim() && !postFile) return;
     setPosting(true);
     try {
-      let imageUrl = "";
-      if (postImage) {
-        const safe = postImage.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+      let attachmentUrl = "";
+      let attachmentName = "";
+      let isImage = false;
+      if (postFile) {
+        const safe = postFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        isImage = (postFile.type || "").startsWith("image/");
         const storageRef = ref(storage, `teamPosts/${postScope === "all" ? "all" : profile.teamId}/${user.uid}/${Date.now()}_${safe}`);
-        await uploadBytes(storageRef, postImage);
-        imageUrl = await getDownloadURL(storageRef);
+        await uploadBytes(storageRef, postFile);
+        attachmentUrl = await getDownloadURL(storageRef);
+        attachmentName = postFile.name;
       }
 
       const isGlobal = postScope === "all";
-      await addDoc(collection(db,"teamPosts"), {
+      await addDoc(collection(db, "teamPosts"), {
         teamId: profile.teamId || null,
         schoolId: profile.schoolId || null,
         teamName: profile.teamName || "",
@@ -114,78 +225,158 @@ export default function StudentDashboard() {
         authorName: profile.name,
         authorPhoto: profile.photoURL || "",
         text: postText.trim(),
-        imageUrl,
-        createdAt: Timestamp.now()
+        imageUrl: isImage ? attachmentUrl : "",
+        fileUrl: !isImage ? attachmentUrl : "",
+        fileName: !isImage ? attachmentName : "",
+        createdAt: Timestamp.now(),
       });
 
-      // إشعار ذكي: لو المنشور خاص بالفريق يسمّع عند الفريق بس، ولو عام يسمّع عند الكل
       await sendAppNotification({
-        title: isGlobal
-          ? `منشور عام من ${profile.name} (${profile.teamName})`
-          : `منشور جديد في فريق ${profile.teamName}`,
-        body: postText.trim() ? postText.trim().slice(0, 110) : "قام بمشاركة صورة جديدة في المجموعة",
+        title: isGlobal ? `منشور جديد من ${profile.name}` : `منشور في فريق ${profile.teamName}`,
+        body: postText.trim() ? postText.trim().slice(0, 100) : (isImage ? "شارك صورة جديدة" : `شارك ملف: ${attachmentName}`),
         targetTeamId: isGlobal ? "all" : profile.teamId,
         targetTeamName: isGlobal ? "كل الفرق" : profile.teamName,
         type: "post",
         createdBy: profile.name,
       });
 
-      setPostText(""); setPostImage(null);
-      const fileInput = document.getElementById("post-image-input");
-      if (fileInput) fileInput.value = "";
+      setPostText("");
+      setPostFile(null);
+      const fi = document.getElementById("post-file-input");
+      if (fi) fi.value = "";
     } catch (err) {
-      alert("حصل خطأ ومقدرناش ننشر، جرب تاني: " + err.message);
-    } finally { setPosting(false); }
+      alert(err.message);
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const deletePost = async (post) => {
+    if (!confirm(t("متأكد إنك عايز تحذف المنشور ده؟", "Delete this post?"))) return;
+    await deleteDoc(doc(db, "teamPosts", post.id));
   };
 
   const sendExcuse = async () => {
     if (!excuseOpen || !excuseReason.trim()) return;
     try {
-      await addDoc(collection(db,"excuses"), {
-        meetingId: excuseOpen.id, meetingTitle: excuseOpen.title, meetingDate: excuseOpen.date,
-        teamId: profile.teamId, schoolId: profile.schoolId || null, studentId: user.uid, studentName: profile.name,
-        reason: excuseReason.trim(), status: "new", createdAt: Timestamp.now()
+      await addDoc(collection(db, "excuses"), {
+        meetingId: excuseOpen.id,
+        meetingTitle: excuseOpen.title,
+        meetingDate: excuseOpen.date,
+        teamId: profile.teamId,
+        schoolId: profile.schoolId || null,
+        studentId: user.uid,
+        studentName: profile.name,
+        studentPhone: profile.phone || "",
+        studentWhatsapp: profile.whatsapp || profile.phone || "",
+        reason: excuseReason.trim(),
+        status: "new",
+        createdAt: Timestamp.now(),
       });
       await sendAppNotification({
         title: `اعتذار جديد من ${profile.name}`,
-        body: `اعتذار عن: ${excuseOpen.title} — السبب: ${excuseReason.trim()}`,
+        body: `اعتذار عن: ${excuseOpen.title}`,
         targetTeamId: profile.teamId,
         targetTeamName: profile.teamName,
         type: "excuse",
         createdBy: profile.name,
       });
-      setExcuseOpen(null); setExcuseReason("");
+      setExcuseOpen(null);
+      setExcuseReason("");
     } catch (err) {
-      alert("حصل خطأ ومقدرناش نبعت الاعتذار، جرب تاني: " + err.message);
+      alert(err.message);
     }
   };
 
-  const presentCount = attendance.filter(a=>a.present).length;
-  const absentCount = attendance.filter(a=>a.present === false).length;
-  const monthsSinceJoin = useMemo(()=>monthsBetween(profile?.createdAt,new Date()) || 1,[profile]);
-  const paidCount = profile?.paidMonths?.length || 0;
-  const remainingMonths = Math.max(monthsSinceJoin-paidCount,0);
-  const teamData = teams.find(t=>t.id===profile?.teamId);
-  const teamCash = teamData?.cashNumber || (profile?.teamName==="ديرمواس" ? "01282802083" : "");
-  const engagementScore = presentCount * 10 + paidCount * 5 + 10;
+  const sendPrivateWish = async (e) => {
+    e.preventDefault();
+    if (!wishTarget || !wishMessage.trim()) return;
+    setSendingWish(true);
+    try {
+      await addDoc(collection(db, "birthdayGreetings"), {
+        toUserId: wishTarget.userId,
+        toName: wishTarget.name,
+        fromUserId: user.uid,
+        fromName: profile.name,
+        fromTeamName: profile.teamName || "",
+        message: wishMessage.trim(),
+        year: new Date().getFullYear(),
+        createdAt: Timestamp.now(),
+      });
+      setWishTarget(null);
+      setWishMessage("");
+      alert(t("تم إرسال التهنئة الخاصة بنجاح 🎉", "Private birthday wish sent 🎉"));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSendingWish(false);
+    }
+  };
 
-  const meetingList = meetings.filter(m => m.type !== "event");
-  const eventList = meetings.filter(m => m.type === "event");
+  const copyText = (val) => {
+    if (!val) return;
+    navigator.clipboard?.writeText(val).catch(() => {});
+    alert(t(`تم النسخ: ${val}`, `Copied: ${val}`));
+  };
+
+  const monthsSinceJoin = useMemo(() => monthsBetween(profile?.createdAt, new Date()) || 1, [profile]);
+  const paidCount = profile?.paidMonths?.length || 0;
+  const remainingMonths = Math.max(monthsSinceJoin - paidCount, 0);
+  const teamData = mergedTeams.find((tm) => tm.id === profile?.teamId);
+  const teamCash = teamData?.cashNumber || (profile?.teamName === "ديرمواس" ? "01282802083" : "");
+  const teamInstapay = teamData?.instapayAddress || "";
+
+  const meetingList = upcomingMeetings.filter((m) => m.type !== "event");
+  const eventList = upcomingMeetings.filter((m) => m.type === "event");
+  const filteredLog = yearStats.all.filter((r) =>
+    attendanceFilter === "present" ? r.present === true : attendanceFilter === "absent" ? r.present === false : true
+  );
+  const isOldMember = profile?.memberStatus === "old_member";
 
   return (
-    <div className="min-h-screen bg-sand-50 pb-10">
+    <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-24 sm:pb-10">
       <TopBar />
-      <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
-        {/* بطاقة البروفايل والعضوية */}
+      <div className="max-w-6xl mx-auto px-4 py-5 space-y-5">
+
+        {/* بانر عيد ميلاد العضو اليوم */}
+        {birthdayToday && (
+          <div className="bg-gradient-to-l from-gold-500 via-gold-400 to-gold-500 text-teal-950 rounded-xl2 p-5 shadow-lg text-center space-y-1.5">
+            <p className="text-3xl">🎉🎂🎈</p>
+            <h2 className="font-display font-extrabold text-xl">
+              {t(`كل سنة وإنت طيب يا ${profile?.name?.split(" ")[0]}!`, `Happy Birthday, ${profile?.name?.split(" ")[0]}!`)}
+            </h2>
+            <p className="font-body text-sm font-medium leading-6">
+              {t(
+                `أسرة خدمة الرياضة بمصر وفريق ${profile?.teamName} بتتمنى لك سنة جديدة مليانة فرح وبركة ونجاح 🙏`,
+                `Egypt Sports Coalition & Team ${profile?.teamName} wish you a blessed and joyful year!`
+              )}
+            </p>
+          </div>
+        )}
+
+        {/* تنبيه انتظار موافقة أدمن الفريق */}
+        {isPendingLeader && (
+          <div className="bg-gold-500/15 border border-gold-500/40 rounded-xl2 p-4 flex items-center gap-3">
+            <span className="text-2xl">⏳</span>
+            <div>
+              <p className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+                {t(`طلبك كأدمن فريق ${profile?.requestedAdminTeamName || profile?.teamName} قيد المراجعة`, `Your Team Admin request is pending approval`)}
+              </p>
+              <p className="font-body text-xs text-ink/70 dark:text-sand-100/70">
+                {t("أول ما الأدمن العام يديك الصلاحية هتظهرلك لوحة الإدارة تلقائياً.", "Admin panel unlocks automatically once approved.")}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* بطاقة البروفايل */}
         <div className="bg-teal-900 text-sand-50 rounded-xl2 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
           <div className="flex items-center gap-4">
-            <label className="relative cursor-pointer group shrink-0" title="اضغط لتغيير صورتك الشخصية">
+            <label className="relative cursor-pointer shrink-0">
               {profile?.photoURL ? (
-                <img src={profile.photoURL} className="w-16 h-16 rounded-full object-cover border-2 border-gold-500 shadow" alt={profile?.name} />
+                <img src={profile.photoURL} className="w-16 h-16 rounded-full object-cover border-2 border-gold-500 shadow" alt="" />
               ) : (
-                <div className="w-16 h-16 rounded-full bg-teal-800 border-2 border-gold-500 flex items-center justify-center font-display font-bold text-lg">
-                  {profile?.name?.[0] || "؟"}
-                </div>
+                <div className="w-16 h-16 rounded-full bg-teal-800 border-2 border-gold-500 flex items-center justify-center font-display font-bold text-xl">{profile?.name?.[0] || "؟"}</div>
               )}
               <span className="absolute -bottom-1 -left-1 bg-gold-500 text-teal-950 text-[10px] font-bold px-1.5 py-0.5 rounded-full shadow">
                 {updatingAvatar ? "..." : "📷"}
@@ -196,177 +387,495 @@ export default function StudentDashboard() {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="font-display font-bold text-lg">{profile?.name}</p>
-                {(isTeamAdmin || profile?.accountRole === "leader") && (
+                {(isTeamAdmin || isSuperAdmin) && (
                   <span className="text-[11px] font-body font-bold px-2.5 py-0.5 rounded-full bg-gold-500 text-teal-950">
-                    ⭐ قائد فريق
+                    {isSuperAdmin ? t("🛡️ أدمن عام", "🛡️ Super Admin") : t("⭐ أدمن فريق", "⭐ Team Admin")}
                   </span>
                 )}
+                <span className="text-[11px] font-body font-bold px-2 py-0.5 rounded-full bg-white/15 text-gold-400">
+                  {isOldMember ? t("🏅 عضو قديم", "🏅 Existing") : t("🌱 عضو جديد", "🌱 New")}
+                </span>
               </div>
-              <p className="font-body text-teal-100/80 text-sm">فريق {profile?.teamName} · منطقة {profile?.region} · {profile?.age} سنة</p>
-              <div className="flex flex-wrap gap-2 mt-1.5">
-                <span className="text-xs font-body px-2 py-0.5 rounded-full bg-gold-500/20 text-gold-400">
-                  {profile?.memberType==="new"?"مدرسة جديدة":"مدرسة قديمة"}
+              <p className="font-body text-teal-100/80 text-xs sm:text-sm mt-0.5">
+                {t("فريق", "Team")} {profile?.teamName} {profile?.schoolName ? `· 🏫 ${profile.schoolName}` : ""} {profile?.age ? `· ${profile.age} ${t("سنة", "yrs")}` : ""}
+              </p>
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                <span className="text-xs font-body px-2.5 py-0.5 rounded-full bg-gold-500/20 text-gold-400 font-bold">
+                  🏆 {yearStats.points} {t("نقطة", "pts")} ({selectedYear})
                 </span>
-                <span className="text-xs font-body px-2 py-0.5 rounded-full bg-white/10 text-sand-50">
-                  🏆 {engagementScore} نقطة التزام
+                <span className="text-xs font-body px-2.5 py-0.5 rounded-full bg-white/15 text-sand-50 font-bold">
+                  🎉 {t(`طلعت ${allTimeStats.eventsAttendedCount} حدث`, `${allTimeStats.eventsAttendedCount} Events`)}
                 </span>
+                {(profile?.committees || []).map((c) => (
+                  <span key={c} className="text-[11px] font-body px-2 py-0.5 rounded-full bg-white/10">
+                    {getCommitteeLabel(c, lang)}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
 
-          <button
-            onClick={() => setShowIdCard(true)}
-            className="bg-white/10 hover:bg-white/20 text-sand-50 border border-gold-400/40 px-4 py-2.5 rounded-xl font-body text-xs font-bold self-start sm:self-center whitespace-nowrap"
-          >
-            🪪 بطاقة العضوية الرقمية
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <StatCard label="الحضور" value={presentCount} tone="good" />
-          <StatCard label="الغياب" value={absentCount} tone="bad" />
-          <StatCard label="فريقي" value={profile?.teamName || "—"} tone="neutral" />
-          <StatCard label="نقاط الخدمة" value={engagementScore} tone="neutral" />
-        </div>
-
-        <section className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-5">
-          <h2 className="font-display font-bold text-teal-950 mb-3">التعهد</h2>
-          <div className="flex justify-between text-sm font-body mb-2"><span className="text-ink/60">شهور تم دفعها</span><span className="font-bold text-good">{paidCount}</span></div>
-          <div className="flex justify-between text-sm font-body"><span className="text-ink/60">باقي عليك</span><span className="font-bold text-bad">{remainingMonths} شهر</span></div>
-          {teamCash && <p className="mt-4 text-sm font-body bg-gold-500/10 rounded-xl p-3">كاش فريق {profile?.teamName}: <b dir="ltr">{teamCash}</b><br/><span className="text-ink/60">للدفع أو التواصل مع قائد الفريق.</span></p>}
-          <div className="w-full bg-sand-100 rounded-full h-2 mt-4 overflow-hidden"><div className="bg-gold-500 h-2 rounded-full" style={{width:`${Math.min(100,(paidCount/monthsSinceJoin)*100)}%`}}/></div>
-        </section>
-
-        <section className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-5">
-          <h2 className="font-display font-bold text-teal-950 mb-4">اللقاءات</h2>
-          <MeetingList items={meetingList} availability={availability} onAvailability={toggleAvailability} onExcuse={setExcuseOpen} />
-        </section>
-
-        <section className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-5">
-          <h2 className="font-display font-bold text-teal-950 mb-4">الأحداث</h2>
-          <MeetingList items={eventList} availability={availability} onAvailability={toggleAvailability} onExcuse={setExcuseOpen} event />
-        </section>
-
-        {/* مجموعة المنشورات والتأملات بإشعارات موجهة */}
-        <section className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-display font-bold text-teal-950">مجموعة خدمة الرياضة بمصر</h2>
-              <p className="text-xs font-body text-ink/50">اكتب تأمل أو شارك صورة وحدد هل هي لفريقك فقط أم لكل فرق الخدمة.</p>
-            </div>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => setShowIdCard(true)} className="bg-gold-500 hover:bg-gold-600 text-teal-950 px-3.5 py-2 rounded-xl font-body text-xs font-bold whitespace-nowrap">
+              🪪 {t("بطاقة العضوية", "ID Card")}
+            </button>
+            <button onClick={() => setShowEditProfile(true)} className="bg-white/10 hover:bg-white/20 text-sand-50 border border-white/20 px-3.5 py-2 rounded-xl font-body text-xs font-bold whitespace-nowrap">
+              ✏️ {t("تعديل بياناتي", "Edit")}
+            </button>
           </div>
-          <form onSubmit={publishPost} className="space-y-3 mb-5">
-            <textarea value={postText} onChange={e=>setPostText(e.target.value)} rows={3} placeholder="اكتب تأمل، إعلان، أو كلمة تشجيع..." className="field-input resize-none"/>
-            <div className="flex flex-wrap gap-2 items-center justify-between">
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPostScope("team")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-body font-bold border ${
-                    postScope === "team" ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 text-ink border-ink/10"
-                  }`}
-                >
-                  ⚽ لفريق {profile?.teamName} فقط
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPostScope("all")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-body font-bold border ${
-                    postScope === "all" ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 text-ink border-ink/10"
-                  }`}
-                >
-                  📢 عام لكل الفرق
-                </button>
-              </div>
-              <span className="text-[11px] font-body text-ink/50">
-                {postScope === "team" ? "سيصل إشعار لأعضاء فريقك فقط" : "سيصل إشعار لجميع فرق الخدمة"}
-              </span>
-            </div>
-            <div className="flex gap-2 items-center">
-              <input id="post-image-input" type="file" accept="image/*" onChange={e=>setPostImage(e.target.files?.[0]||null)} className="text-xs font-body flex-1"/>
-              <button disabled={posting} className="bg-teal-900 text-sand-50 px-4 py-2 rounded-xl font-body font-semibold disabled:opacity-50">{posting?"جاري النشر...":"نشر"}</button>
-            </div>
-          </form>
-          <div className="space-y-4">
-            {posts.map(p=><article key={p.id} className="border-t border-ink/5 pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {p.authorPhoto && <img src={p.authorPhoto} alt="" className="w-8 h-8 rounded-full object-cover border border-gold-500" />}
-                  <div>
-                    <p className="font-body font-bold text-teal-900 text-sm">{p.authorName}</p>
-                    <p className="text-[10px] font-body text-ink/45">فريق {p.teamName || "الخدمة"}</p>
-                  </div>
+        </div>
+
+        {/* تبويبات سطح المكتب */}
+        <div className="hidden sm:flex gap-2 overflow-x-auto pb-1">
+          {TABS.map(([key, label, icon]) => (
+            <button
+              key={key}
+              onClick={() => setActiveTab(key)}
+              className={`px-3.5 py-2 rounded-xl font-body font-semibold text-xs sm:text-sm whitespace-nowrap transition border ${
+                activeTab === key
+                  ? "bg-teal-900 text-sand-50 border-teal-900 shadow-sm"
+                  : "bg-white dark:bg-[#1E1417] text-ink/70 dark:text-sand-100/70 border-teal-900/10 dark:border-white/10"
+              }`}
+            >
+              {icon} {label}
+            </button>
+          ))}
+        </div>
+
+        {/* ====== TAB: HOME ====== */}
+        {activeTab === "home" && (
+          <div className="space-y-5">
+            {/* أعياد ميلاد اليوم لإرسال تهنئة خاصة */}
+            {publicBirthdays.length > 0 && (
+              <section className="card p-5 border border-gold-500/40 bg-gold-500/5 space-y-3">
+                <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">
+                  🎂 {t("أعياد ميلاد النهاردة — ابعت تهنئة خاصة (برايفت)", "Today's Birthdays — Send a Private Wish")}
+                </h2>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {publicBirthdays.map((b) => (
+                    <div key={b.userId} className="bg-white dark:bg-[#1E1417] rounded-xl p-3 flex items-center justify-between gap-2 border border-gold-500/40">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {b.photoURL ? (
+                          <img src={b.photoURL} alt="" className="w-10 h-10 rounded-full object-cover border border-gold-500" />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-teal-900 text-sand-50 flex items-center justify-center font-bold">{b.name?.[0]}</div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-body font-bold text-xs truncate">{b.name}</p>
+                          <p className="text-[11px] opacity-60 truncate">{t("فريق", "Team")} {b.teamName}</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => { setWishTarget(b); setWishMessage(t(`كل سنة وإنت طيب يا ${b.name?.split(" ")[0]}! 🎉🎂`, `Happy Birthday ${b.name?.split(" ")[0]}! 🎉🎂`)); }}
+                        className="bg-gold-500 text-teal-950 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap"
+                      >
+                        🎁 {t("تهنئة خاصة", "Wish")}
+                      </button>
+                    </div>
+                  ))}
                 </div>
-                <span className={`text-[10px] font-body px-2 py-0.5 rounded-full ${
-                  p.scope === "team" ? "bg-gold-500/15 text-teal-950 font-semibold" : "bg-teal-900/10 text-teal-900"
-                }`}>
-                  {p.scope === "team" ? `خاص بفريق ${p.teamName}` : "عام لكل الفرق"}
-                </span>
-              </div>
-              {p.text && <p className="font-body text-ink/80 whitespace-pre-wrap mt-2 leading-7">{p.text}</p>}
-              {p.imageUrl && <img src={p.imageUrl} alt="" className="mt-3 max-h-72 w-full object-contain rounded-xl bg-sand-50"/>}
-              <p className="text-[11px] text-ink/40 font-body mt-2">{p.createdAt?.toDate?.().toLocaleString("ar-EG")}</p>
-            </article>)}
-            {!posts.length && <p className="text-sm font-body text-ink/40">لسه مفيش منشورات في مجموعة الخدمة.</p>}
-          </div>
-        </section>
+              </section>
+            )}
 
-        <section className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-5">
-          <h2 className="font-display font-bold text-teal-950 mb-2">اعتذاراتي</h2>
-          <p className="text-xs font-body text-ink/50 mb-4">الاعتذار خاص بك وبقادة فريقك فقط.</p>
-          <div className="space-y-2">{excuses.map(x=><div key={x.id} className="bg-sand-50 rounded-xl p-3 text-sm font-body"><b>{x.meetingTitle}</b> — {x.reason}<span className="block text-xs text-ink/40 mt-1">{x.status==="new"?"في انتظار رد القائد":x.status==="accepted"?"✓ القائد قبل اعتذارك":"القائد رفض الاعتذار، كلم قائد فريقك"}</span></div>)}</div>
-        </section>
-      </div>
+            {/* صندوق تهاني عيد ميلادي الخاصة */}
+            {myGreetings.length > 0 && (
+              <section className="card p-5 border border-gold-500/50 space-y-3">
+                <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">
+                  🎁 {t(`تهاني عيد ميلادك الخاصة (${myGreetings.length})`, `Your Private Birthday Wishes (${myGreetings.length})`)}
+                </h2>
+                <p className="text-xs font-body opacity-60">{t("الرسائل دي خاصة بيك إنت وبس ومحدش غيرك يشوفها.", "Only you and the sender can see these messages.")}</p>
+                <div className="space-y-2">
+                  {myGreetings.map((g) => (
+                    <div key={g.id} className="bg-gold-500/10 rounded-xl p-3 text-sm font-body">
+                      <p className="font-bold text-xs text-teal-950 dark:text-gold-400">
+                        💌 {g.fromName} {g.fromTeamName ? `(${g.fromTeamName})` : ""}
+                      </p>
+                      <p className="mt-1 text-sm">{g.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
-      {/* نافذة الاعتذار */}
-      {excuseOpen && <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={()=>setExcuseOpen(null)}>
-        <div className="bg-white rounded-xl2 p-6 max-w-md w-full" onClick={e=>e.stopPropagation()}>
-          <h3 className="font-display font-bold text-teal-950">إرسال اعتذار خاص للقائد</h3>
-          <p className="font-body text-sm text-ink/50 mt-1">{excuseOpen.title}</p>
-          <textarea value={excuseReason} onChange={e=>setExcuseReason(e.target.value)} rows={4} className="field-input mt-4" placeholder="اكتب سبب الاعتذار..."/>
-          <div className="flex gap-2 mt-4"><button onClick={sendExcuse} className="flex-1 bg-teal-900 text-sand-50 py-2.5 rounded-xl font-body font-semibold">إرسال</button><button onClick={()=>setExcuseOpen(null)} className="px-4 border rounded-xl font-body">إلغاء</button></div>
-        </div>
-      </div>}
-
-      {/* نافذة بطاقة العضوية الرقمية */}
-      {showIdCard && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowIdCard(false)}>
-          <div className="bg-gradient-to-br from-teal-950 via-teal-900 to-teal-800 text-sand-50 rounded-2xl max-w-sm w-full p-6 shadow-2xl border-2 border-gold-500 relative overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-white/15 pb-3 mb-4">
-              <div className="flex items-center gap-2">
-                <img src="/logo.png" alt="Logo" className="w-10 h-10 object-contain" />
+            {/* حصاد النقاط والأحداث */}
+            <div className="card p-5">
+              <div className="flex items-center justify-between gap-3 mb-4">
                 <div>
-                  <p className="font-display font-extrabold text-sm text-gold-400">خدمة الرياضة بمصر</p>
-                  <p className="font-body text-[10px] text-teal-100/70">بطاقة عضوية رسمية</p>
+                  <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">{t(`حصاد نقاط السنة (${selectedYear})`, `Year Points (${selectedYear})`)}</h2>
+                  <p className="text-xs font-body opacity-60">{t(`كل حضور = +${POINTS_PER_ATTENDANCE} نقاط · الغياب = 0 نقاط`, `Each attendance = +${POINTS_PER_ATTENDANCE} pts · Absent = 0`)}</p>
                 </div>
+                <select value={selectedYear} onChange={(e) => setSelectedYear(Number(e.target.value))} className="field-input w-auto py-1 text-xs font-bold">
+                  {[new Date().getFullYear(), new Date().getFullYear() - 1].map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
               </div>
-              <span className="text-xs font-body bg-gold-500 text-teal-950 font-bold px-2.5 py-0.5 rounded-full">
-                {(isTeamAdmin || profile?.accountRole === "leader") ? "قائد فريق" : "عضو"}
-              </span>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+                <StatCard label={t("نقاط السنة", "Points")} value={yearStats.points} tone="gold" />
+                <StatCard label={t("مرات الحضور", "Present")} value={yearStats.presentCount} tone="good" />
+                <StatCard label={t("مرات الغياب", "Absent")} value={yearStats.absentCount} tone="bad" />
+                <StatCard label={t("الأحداث التي طلعتها", "Events Attended")} value={allTimeStats.eventsAttendedCount} tone="neutral" />
+                <StatCard label={t("نسبة الالتزام", "Rate")} value={`${yearStats.rate}%`} tone="neutral" />
+              </div>
+              <div className="w-full bg-sand-100 dark:bg-white/10 rounded-full h-3 overflow-hidden">
+                <div className="bg-gradient-to-l from-gold-500 to-good h-3 rounded-full" style={{ width: `${Math.min(100, yearStats.rate)}%` }} />
+              </div>
             </div>
 
-            <div className="flex flex-col items-center text-center my-4">
-              {profile?.photoURL ? (
-                <img src={profile.photoURL} alt={profile.name} className="w-24 h-24 rounded-full object-cover border-4 border-gold-500 shadow-lg mb-3" />
-              ) : (
-                <div className="w-24 h-24 rounded-full bg-white/10 border-4 border-gold-500 flex items-center justify-center text-3xl font-bold mb-3">
-                  {profile?.name?.[0]}
+            {/* التعهد الشهري وطرق الدفع (كاش + إنستا باي) */}
+            <section className="card p-5 space-y-3">
+              <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">💰 {t("التعهد الشهري وطرق الدفع", "Monthly Pledge & Payment")}</h2>
+              <div className="grid sm:grid-cols-2 gap-3 text-sm font-body">
+                <div className="bg-sand-50 dark:bg-white/5 rounded-xl p-3 flex justify-between"><span className="opacity-65">{t("شهور تم دفعها", "Paid months")}</span><b className="text-good">{paidCount} {t("شهر", "mo")}</b></div>
+                <div className="bg-sand-50 dark:bg-white/5 rounded-xl p-3 flex justify-between"><span className="opacity-65">{t("باقي عليك", "Remaining")}</span><b className="text-bad">{remainingMonths} {t("شهر", "mo")}</b></div>
+              </div>
+              {(teamCash || teamInstapay) && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {teamCash && (
+                    <div className="bg-gold-500/10 border border-gold-500/30 rounded-xl p-3.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-body opacity-70">{t(`فودافون كاش — فريق ${profile?.teamName}`, `Cash — ${profile?.teamName}`)}</p>
+                        <p className="font-mono font-bold text-sm" dir="ltr">{teamCash}</p>
+                      </div>
+                      <button onClick={() => copyText(teamCash)} className="bg-teal-900 text-sand-50 px-3 py-1.5 rounded-lg text-xs font-bold">{t("نسخ", "Copy")}</button>
+                    </div>
+                  )}
+                  {teamInstapay && (
+                    <div className="bg-teal-900/10 dark:bg-white/10 border border-teal-900/20 dark:border-white/20 rounded-xl p-3.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-body opacity-70">{t(`إنستا باي — فريق ${profile?.teamName}`, `InstaPay — ${profile?.teamName}`)}</p>
+                        <p className="font-mono font-bold text-sm" dir="ltr">{teamInstapay}</p>
+                      </div>
+                      <button onClick={() => copyText(teamInstapay)} className="bg-gold-500 text-teal-950 px-3 py-1.5 rounded-lg text-xs font-bold">{t("نسخ", "Copy")}</button>
+                    </div>
+                  )}
                 </div>
               )}
+              <div className="w-full bg-sand-100 dark:bg-white/10 rounded-full h-2 overflow-hidden">
+                <div className="bg-gold-500 h-2 rounded-full" style={{ width: `${Math.min(100, (paidCount / monthsSinceJoin) * 100)}%` }} />
+              </div>
+            </section>
+
+            {/* أقرب اللقاءات */}
+            <section className="card p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">{t("أقرب اللقاءات والأحداث", "Upcoming")}</h2>
+                <button onClick={() => setActiveTab("meetings")} className="text-xs font-body font-bold text-teal-900 dark:text-gold-400 hover:underline">{t("عرض الكل ←", "See all →")}</button>
+              </div>
+              <MeetingList items={upcomingMeetings.slice(0, 2)} availability={availability} onAvailability={toggleAvailability} onExcuse={setExcuseOpen} t={t} lang={lang} />
+            </section>
+          </div>
+        )}
+
+        {/* ====== TAB: MEETINGS & OUR EVENTS ====== */}
+        {activeTab === "meetings" && (
+          <div className="space-y-5">
+            <section className="card p-5">
+              <h2 className="font-display font-bold text-teal-950 dark:text-gold-400 mb-4">📅 {t("اللقاءات القادمة", "Upcoming Meetings")}</h2>
+              <MeetingList items={meetingList} availability={availability} onAvailability={toggleAvailability} onExcuse={setExcuseOpen} t={t} lang={lang} />
+            </section>
+
+            <section className="card p-5">
+              <h2 className="font-display font-bold text-teal-950 dark:text-gold-400 mb-4">🎉 {t("الأحداث القادمة", "Upcoming Events")}</h2>
+              <MeetingList items={eventList} availability={availability} onAvailability={toggleAvailability} onExcuse={setExcuseOpen} event t={t} lang={lang} />
+            </section>
+
+            <section className="card p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">📸 {t("أحداثنا السابقة", "Our Past Events")}</h2>
+                <span className="text-xs font-body font-bold bg-gold-500/20 text-teal-950 dark:text-gold-400 px-2.5 py-1 rounded-full">
+                  {t(`حضرت منها ${allTimeStats.eventsAttendedCount}`, `Attended ${allTimeStats.eventsAttendedCount}`)}
+                </span>
+              </div>
+              {pastEvents.length > 0 ? (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {pastEvents.map((ev) => {
+                    const attended = attendance.some((a) => a.meetingId === ev.id && a.present === true);
+                    return (
+                      <div key={ev.id} className="bg-sand-50 dark:bg-white/5 rounded-xl p-4 border border-ink/5 dark:border-white/10">
+                        <div className="flex justify-between gap-2">
+                          <p className="font-bold text-sm">{ev.title}</p>
+                          {attended && <span className="text-[11px] bg-good/15 text-good font-bold px-2 py-0.5 rounded-full whitespace-nowrap">✓ {t("حضرت", "Joined")}</span>}
+                        </div>
+                        <p className="text-xs opacity-60 mt-1">📍 {ev.location || "—"} · {formatArabicDate(ev.date, lang)}</p>
+                        {ev.notes && <p className="text-xs opacity-75 mt-1">{ev.notes}</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-sm opacity-45 font-body">{t("مفيش أحداث سابقة مسجلة حالياً.", "No past events yet.")}</p>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ====== TAB: ATTENDANCE & POINTS ====== */}
+        {activeTab === "attendance" && (
+          <div className="space-y-5">
+            <div className="bg-gradient-to-l from-teal-950 to-teal-900 text-sand-50 rounded-xl2 p-5 shadow-md">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-body text-xs text-gold-400 font-bold">{t(`نظام النقاط السنوي (${selectedYear})`, `Annual Points (${selectedYear})`)}</p>
+                  <p className="font-display font-extrabold text-3xl mt-1">{yearStats.points} {t("نقطة", "pts")}</p>
+                  <p className="font-body text-xs text-teal-100/75 mt-1">
+                    {t(`${yearStats.presentCount} حضور × ${POINTS_PER_ATTENDANCE} · ${yearStats.absentCount} غياب · ${allTimeStats.eventsAttendedCount} حدث`, `${yearStats.presentCount} present × ${POINTS_PER_ATTENDANCE} · ${yearStats.absentCount} absent · ${allTimeStats.eventsAttendedCount} events`)}
+                  </p>
+                </div>
+                <select value={selectedYear} onChange={(e) => setSelectedYear(Number(e.target.value))} className="bg-white/10 border border-white/25 rounded-xl px-3 py-2 text-xs font-bold text-sand-50">
+                  {[new Date().getFullYear(), new Date().getFullYear() - 1].map((y) => <option key={y} value={y} className="text-ink">{y}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <section className="card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">{t("سجل اللقاءات والأحداث بالاسم", "Sessions & Events Log")}</h2>
+                <div className="flex gap-1.5">
+                  {[
+                    ["all", `${t("الكل", "All")} (${yearStats.totalSessions})`],
+                    ["present", `${t("حضرت", "Present")} (${yearStats.presentCount})`],
+                    ["absent", `${t("غبت", "Absent")} (${yearStats.absentCount})`],
+                  ].map(([k, l]) => (
+                    <button key={k} onClick={() => setAttendanceFilter(k)} className={`px-3 py-1 rounded-lg text-xs font-bold border ${attendanceFilter === k ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>{l}</button>
+                  ))}
+                </div>
+              </div>
+              {filteredLog.length > 0 ? (
+                <ul className="divide-y divide-ink/5 dark:divide-white/10">
+                  {filteredLog.map((r) => (
+                    <li key={r.id || r.meetingId} className="py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${r.present ? "bg-good/15 text-good" : "bg-bad/15 text-bad"}`}>{r.present ? "✓" : "✕"}</span>
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm truncate">{r.meetingType === "event" ? "🎉 " : ""}{r.meetingTitle}</p>
+                          <p className="text-xs opacity-55">{formatArabicDate(r.dateObj, lang)}</p>
+                        </div>
+                      </div>
+                      <span className={`text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${r.present ? "bg-good/15 text-good" : "bg-bad/10 text-bad"}`}>
+                        {r.present ? `+${POINTS_PER_ATTENDANCE}` : "0"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm opacity-45 text-center py-6">{t("مفيش لقاءات مسجلة في الفلتر ده حالياً.", "No records in this filter.")}</p>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ====== TAB: PUBLIC COMMUNITY GROUP ====== */}
+        {activeTab === "community" && (
+          <section className="card p-5 space-y-5">
+            <div>
+              <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">💬 {t("مجموعة خدمة الرياضة بمصر", "Community Group")}</h2>
+              <p className="text-xs font-body opacity-60">{t("اكتب أي رسالة أو ارفع صورة أو ملف (PDF, Word, Excel...) وتقدر تحذف رسالتك في أي وقت.", "Post updates, images, or files. You can delete your own posts anytime.")}</p>
+            </div>
+            <form onSubmit={publishPost} className="space-y-3">
+              <textarea value={postText} onChange={(e) => setPostText(e.target.value)} rows={3} placeholder={t("اكتب تأمل، إعلان، أو كلمة تشجيع...", "Write a message...")} className="field-input resize-none" />
+              <div className="flex flex-wrap gap-2 items-center justify-between">
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setPostScope("all")} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${postScope === "all" ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                    📢 {t("عام لكل التطبيق", "All Members")}
+                  </button>
+                  <button type="button" onClick={() => setPostScope("team")} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${postScope === "team" ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                    ⚽ {t(`فريق ${profile?.teamName} فقط`, `Team Only`)}
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 items-center">
+                <input id="post-file-input" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" onChange={(e) => setPostFile(e.target.files?.[0] || null)} className="text-xs font-body flex-1" />
+                <button disabled={posting} className="bg-teal-900 text-sand-50 px-5 py-2 rounded-xl font-bold text-sm disabled:opacity-50">
+                  {posting ? t("جاري النشر...", "Posting...") : t("نشر", "Post")}
+                </button>
+              </div>
+              {postFile && <p className="text-xs text-teal-900 dark:text-gold-400">📎 {postFile.name}</p>}
+            </form>
+
+            <div className="space-y-4">
+              {posts.map((p) => {
+                const canDelete = p.authorId === user?.uid || isSuperAdmin || (isTeamAdmin && p.teamId === profile?.teamId);
+                return (
+                  <article key={p.id} className="border-t border-ink/10 dark:border-white/10 pt-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        {p.authorPhoto ? (
+                          <img src={p.authorPhoto} alt="" className="w-8 h-8 rounded-full object-cover border border-gold-500" />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-teal-900/10 text-teal-900 dark:text-gold-400 flex items-center justify-center text-xs font-bold">{p.authorName?.[0]}</div>
+                        )}
+                        <div>
+                          <p className="font-bold text-sm">{p.authorName}</p>
+                          <p className="text-[10px] opacity-55">{t("فريق", "Team")} {p.teamName || "—"}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${p.scope === "team" ? "bg-gold-500/20 text-teal-950 dark:text-gold-400" : "bg-teal-900/10 dark:bg-white/10"}`}>
+                          {p.scope === "team" ? p.teamName : t("عام للجميع", "Public")}
+                        </span>
+                        {canDelete && (
+                          <button onClick={() => deletePost(p)} className="text-bad text-xs font-bold hover:underline">
+                            {t("حذف", "Delete")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {p.text && <p className="font-body whitespace-pre-wrap mt-2 leading-7 text-sm">{p.text}</p>}
+                    {p.imageUrl && <img src={p.imageUrl} alt="" className="mt-3 max-h-80 w-full object-contain rounded-xl bg-sand-50 dark:bg-white/5" />}
+                    {p.fileUrl && (
+                      <a href={p.fileUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 bg-sand-50 dark:bg-white/10 border border-ink/10 dark:border-white/15 px-3 py-2 rounded-xl text-xs font-bold text-teal-900 dark:text-gold-400">
+                        📄 {p.fileName || t("تحميل الملف المرفق", "Download file")}
+                      </a>
+                    )}
+                    <p className="text-[11px] opacity-45 mt-2">{p.createdAt?.toDate?.().toLocaleString(lang === "ar" ? "ar-EG" : "en-US")}</p>
+                  </article>
+                );
+              })}
+              {!posts.length && <p className="text-sm opacity-45">{t("لسه مفيش منشورات.", "No posts yet.")}</p>}
+            </div>
+          </section>
+        )}
+
+        {/* ====== TAB: LEADERS SHOWCASE ====== */}
+        {activeTab === "leaders" && <Leaders embedded />}
+
+        {/* ====== TAB: WAREHOUSE ====== */}
+        {activeTab === "warehouse" && <Warehouse embedded />}
+
+        {/* ====== TAB: PROFILE & EXCUSES ====== */}
+        {activeTab === "profile" && (
+          <div className="space-y-5">
+            <section className="card p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">{t("بياناتي الشخصية", "My Profile")}</h2>
+                <button onClick={() => setShowEditProfile(true)} className="text-xs font-bold bg-sand-100 dark:bg-white/10 px-3 py-1.5 rounded-lg">✏️ {t("تعديل", "Edit")}</button>
+              </div>
+              <div className="divide-y divide-ink/5 dark:divide-white/10 text-sm font-body">
+                <ProfileRow label={t("الاسم", "Name")} value={profile?.name} />
+                <ProfileRow label={t("حالة العضوية", "Status")} value={isOldMember ? t("🏅 عضو قديم", "🏅 Existing") : t("🌱 عضو جديد", "🌱 New")} />
+                <ProfileRow label={t("المدرسة", "School")} value={profile?.schoolName || "—"} />
+                <ProfileRow label={t("الفريق", "Team")} value={profile?.teamName || "—"} />
+                <ProfileRow label={t("اللجان", "Committees")} value={(profile?.committees || []).map((c) => getCommitteeLabel(c, lang)).join("، ") || "—"} />
+                <ProfileRow label={t("التليفون", "Phone")} value={profile?.phone || "—"} dir="ltr" />
+                <ProfileRow label={t("الواتساب", "WhatsApp")} value={profile?.whatsapp || profile?.phone || "—"} dir="ltr" />
+                <ProfileRow label={t("تاريخ الميلاد", "Birthday")} value={formatBirthDateArabic(profile?.birthDate, lang)} />
+                <ProfileRow label={t("المنطقة", "Region")} value={profile?.region || "—"} />
+                <ProfileRow label={t("الأحداث التي طلعتها", "Events Attended")} value={allTimeStats.eventsAttendedCount} />
+                <ProfileRow label={t("إجمالي نقاط كل السنين", "All-time Points")} value={allTimeStats.points} />
+              </div>
+            </section>
+
+            <section className="card p-5">
+              <h2 className="font-display font-bold text-teal-950 dark:text-gold-400 mb-3">{t("اعتذاراتي", "My Excuses")}</h2>
+              <div className="space-y-2">
+                {excuses.map((x) => (
+                  <div key={x.id} className="bg-sand-50 dark:bg-white/5 rounded-xl p-3.5 text-sm font-body">
+                    <div className="flex justify-between gap-2">
+                      <b>{x.meetingTitle}</b>
+                      <span className={`text-xs font-bold ${x.status === "accepted" ? "text-good" : x.status === "rejected" ? "text-bad" : "opacity-60"}`}>
+                        {x.status === "new" ? t("قيد المراجعة", "Pending") : x.status === "accepted" ? t("✓ مقبول", "✓ Accepted") : t("مرفوض", "Rejected")}
+                      </span>
+                    </div>
+                    <p className="opacity-70 mt-1 text-xs">{x.reason}</p>
+                    {x.adminReply && <p className="mt-2 text-xs bg-white dark:bg-[#1E1417] rounded-lg p-2"><b>{t("رد القائد:", "Leader reply:")}</b> {x.adminReply}</p>}
+                  </div>
+                ))}
+                {!excuses.length && <p className="text-sm opacity-45">{t("مفيش اعتذارات مرسلة.", "No excuses yet.")}</p>}
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+
+      {/* شريط تنقل سفلي للموبايل */}
+      <nav className="sm:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-[#1E1417] border-t border-teal-900/10 dark:border-white/10 shadow-2xl z-30 flex items-center justify-around py-1.5 px-1 overflow-x-auto">
+        {TABS.map(([key, label, icon]) => (
+          <button
+            key={key}
+            onClick={() => setActiveTab(key)}
+            className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-body font-bold shrink-0 ${
+              activeTab === key ? "text-teal-900 dark:text-gold-400 bg-gold-500/15" : "text-ink/50 dark:text-sand-100/50"
+            }`}
+          >
+            <span className="text-base leading-none">{icon}</span>
+            <span>{label.split(" ")[0]}</span>
+          </button>
+        ))}
+      </nav>
+
+      {/* نافذة إرسال تهنئة عيد ميلاد خاصة */}
+      {wishTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setWishTarget(null)}>
+          <form onSubmit={sendPrivateWish} className="card max-w-md w-full p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
+              🎁 {t(`تهنئة خاصة لـ ${wishTarget.name}`, `Private Wish for ${wishTarget.name}`)}
+            </h3>
+            <p className="text-xs opacity-65">{t("الرسالة دي هتظهرله هو لوحده برايفت في حسابه.", "Only the birthday person will see this message.")}</p>
+            <textarea value={wishMessage} onChange={(e) => setWishMessage(e.target.value)} rows={4} className="field-input" required />
+            <div className="flex gap-2">
+              <button disabled={sendingWish} className="flex-1 bg-gold-500 text-teal-950 py-2.5 rounded-xl font-bold text-sm">
+                {sendingWish ? t("جاري الإرسال...", "Sending...") : t("إرسال التهنئة", "Send Wish")}
+              </button>
+              <button type="button" onClick={() => setWishTarget(null)} className="px-4 border rounded-xl text-sm">{t("إلغاء", "Cancel")}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* نافذة الاعتذار */}
+      {excuseOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setExcuseOpen(null)}>
+          <div className="card p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display font-bold text-teal-950 dark:text-gold-400">{t("إرسال اعتذار خاص للقائد", "Send Excuse")}</h3>
+            <p className="text-sm opacity-60 mt-1">{excuseOpen.title}</p>
+            <textarea value={excuseReason} onChange={(e) => setExcuseReason(e.target.value)} rows={4} className="field-input mt-4" placeholder={t("اكتب سبب الاعتذار...", "Reason...")} />
+            <div className="flex gap-2 mt-4">
+              <button onClick={sendExcuse} className="flex-1 bg-teal-900 text-sand-50 py-2.5 rounded-xl font-semibold">{t("إرسال", "Send")}</button>
+              <button onClick={() => setExcuseOpen(null)} className="px-4 border rounded-xl">{t("إلغاء", "Cancel")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEditProfile && (
+        <EditProfileModal
+          profile={profile}
+          mergedSchools={mergedSchools}
+          onClose={() => setShowEditProfile(false)}
+          onSave={async (updates) => { await updateProfileData(updates); setShowEditProfile(false); }}
+          t={t}
+          lang={lang}
+        />
+      )}
+
+      {/* بطاقة العضوية الرقمية */}
+      {showIdCard && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowIdCard(false)}>
+          <div className="bg-gradient-to-br from-teal-950 via-teal-900 to-teal-800 text-sand-50 rounded-2xl max-w-sm w-full p-6 shadow-2xl border-2 border-gold-500" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-white/15 pb-3 mb-4">
+              <div className="flex items-center gap-2">
+                <img src="/logo.png" alt="Logo" className="w-10 h-10 object-contain bg-white rounded-lg p-0.5" />
+                <div>
+                  <p className="font-display font-extrabold text-sm text-gold-400">{t("خدمة الرياضة بمصر", "Egypt Sports Coalition")}</p>
+                  <p className="text-[10px] text-teal-100/70">{t("بطاقة عضوية رسمية", "Membership Card")}</p>
+                </div>
+              </div>
+              <span className="text-xs bg-gold-500 text-teal-950 font-bold px-2.5 py-0.5 rounded-full">{profile?.schoolName || t("عضو", "Member")}</span>
+            </div>
+            <div className="flex flex-col items-center text-center my-4">
+              {profile?.photoURL ? (
+                <img src={profile.photoURL} alt="" className="w-24 h-24 rounded-full object-cover border-4 border-gold-500 shadow-lg mb-3" />
+              ) : (
+                <div className="w-24 h-24 rounded-full bg-white/10 border-4 border-gold-500 flex items-center justify-center text-3xl font-bold mb-3">{profile?.name?.[0]}</div>
+              )}
               <h3 className="font-display font-extrabold text-xl">{profile?.name}</h3>
-              <p className="font-body text-gold-400 font-bold text-sm mt-0.5">فريق {profile?.teamName}</p>
-              <p className="font-body text-xs text-teal-100/75 mt-1">{profile?.region} · {profile?.age} سنة</p>
+              <p className="text-gold-400 font-bold text-sm mt-0.5">{t("فريق", "Team")} {profile?.teamName}</p>
             </div>
-
-            <div className="bg-white/10 rounded-xl p-3 text-xs font-body space-y-1.5 mb-4">
-              <div className="flex justify-between"><span className="text-teal-100/70">رقم العضوية:</span><span className="font-mono font-bold" dir="ltr">#{user?.uid?.slice(0, 8).toUpperCase()}</span></div>
-              <div className="flex justify-between"><span className="text-teal-100/70">المدرسة:</span><span>{profile?.memberType === "new" ? "مدرسة جديدة" : "مدرسة قديمة"}</span></div>
-              <div className="flex justify-between"><span className="text-teal-100/70">نقاط الالتزام:</span><span className="text-gold-400 font-bold">{engagementScore} نقطة</span></div>
+            <div className="bg-white/10 rounded-xl p-3 text-xs space-y-1.5 mb-4">
+              <div className="flex justify-between"><span className="opacity-70">{t("رقم العضوية:", "ID:")}</span><span className="font-mono font-bold" dir="ltr">#{user?.uid?.slice(0, 8).toUpperCase()}</span></div>
+              <div className="flex justify-between"><span className="opacity-70">{t("نقاط السنة:", "Year Points:")}</span><span className="text-gold-400 font-bold">{yearStats.points}</span></div>
+              <div className="flex justify-between"><span className="opacity-70">{t("الأحداث:", "Events:")}</span><span>{allTimeStats.eventsAttendedCount}</span></div>
             </div>
-
-            <button onClick={() => setShowIdCard(false)} className="w-full bg-gold-500 text-teal-950 font-body font-bold py-2.5 rounded-xl">
-              إغلاق البطاقة
-            </button>
+            <button onClick={() => setShowIdCard(false)} className="w-full bg-gold-500 text-teal-950 font-bold py-2.5 rounded-xl">{t("إغلاق", "Close")}</button>
           </div>
         </div>
       )}
@@ -374,20 +883,114 @@ export default function StudentDashboard() {
   );
 }
 
-function MeetingList({items,availability,onAvailability,onExcuse,event=false}) {
-  if (!items.length) return <p className="text-sm font-body text-ink/40">مفيش {event?"أحداث":"لقاءات"} مجدولة دلوقتي</p>;
-  return <ul className="space-y-3">{items.map(m=>{
-    const available=!!availability[m.id];
-    return <li key={m.id} className="border-b border-ink/5 pb-3 last:border-0">
-      <div className="flex justify-between gap-3"><div><p className="font-body font-semibold">{m.title}</p><p className="text-xs text-ink/50 font-body">📍 {m.location||"المكان غير محدد"}</p>{m.notes&&<p className="text-xs text-ink/50 font-body">{m.notes}</p>}{m.attachmentURL&&<a href={m.attachmentURL} target="_blank" rel="noreferrer" className="text-xs text-teal-800 font-body underline block mt-1">📎 {m.attachmentName||"الملف المرفق"}</a>}</div><span className="text-sm text-teal-800 font-body whitespace-nowrap">{m.date?.toDate?.().toLocaleString("ar-EG")}</span></div>
-      <div className="grid grid-cols-2 gap-2 mt-2">
-        <button onClick={()=>onAvailability(m.id)} className={`py-2 rounded-lg text-sm font-body font-semibold ${available?"bg-good/10 text-good border border-good":"bg-sand-50 text-ink/60 border border-ink/10"}`}>{available?"✓ فوت — متاح":"فوت — أكّد حضورك المتوقع"}</button>
-        <button onClick={()=>onExcuse(m)} className="py-2 rounded-lg text-sm font-body font-semibold border border-bad/20 text-bad bg-bad/5">أعتذر</button>
-      </div>
-    </li>;
-  })}</ul>;
+function EditProfileModal({ profile, mergedSchools, onClose, onSave, t, lang }) {
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    name: profile?.name || "",
+    phone: profile?.phone || "",
+    whatsapp: profile?.whatsapp || profile?.phone || "",
+    birthDate: profile?.birthDate || "",
+    region: profile?.region || "",
+    schoolId: profile?.schoolId || "",
+    committees: profile?.committees || [],
+    memberStatus: profile?.memberStatus || "new_member",
+    contribution: profile?.contribution || "",
+  });
+
+  const toggleC = (id) => setForm((f) => ({
+    ...f,
+    // اختيار لجنة واحدة فقط — عند اختيار الجديدة تُلغى السابقة تلقائياً
+    committees: f.committees[0] === id ? [] : [id],
+  }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try { await onSave(form); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
+      <form onSubmit={submit} className="card p-6 max-w-md w-full max-h-[88vh] overflow-y-auto space-y-4" onClick={(e) => e.stopPropagation()}>
+        <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">{t("تعديل بياناتي", "Edit Profile")}</h3>
+        <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="field-input" required />
+        <select value={form.schoolId} onChange={(e) => setForm({ ...form, schoolId: e.target.value })} className="field-input">
+          <option value="">{t("اختر المدرسة", "Select school")}</option>
+          {mergedSchools.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+        </select>
+        <div className="flex flex-wrap gap-1.5">
+          {COMMITTEES.map((c) => (
+            <button key={c.id} type="button" onClick={() => toggleC(c.id)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border ${form.committees.includes(c.id) ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+              {c.icon} {lang === "ar" ? c.ar : c.en}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <input type="tel" dir="ltr" placeholder={t("التليفون", "Phone")} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="field-input" required />
+          <input type="tel" dir="ltr" placeholder={t("الواتساب", "WhatsApp")} value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} className="field-input" required />
+        </div>
+        <input type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} className="field-input" />
+        <input value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} placeholder={t("المنطقة", "Region")} className="field-input" required />
+        <textarea rows={2} value={form.contribution} onChange={(e) => setForm({ ...form, contribution: e.target.value })} placeholder={t("هتقدم إيه للفريق؟", "Contribution")} className="field-input resize-none" />
+        <div className="flex gap-2">
+          <button disabled={saving} className="flex-1 bg-teal-900 text-sand-50 py-2.5 rounded-xl font-bold text-sm">{saving ? t("جاري الحفظ...", "Saving...") : t("حفظ", "Save")}</button>
+          <button type="button" onClick={onClose} className="px-4 border rounded-xl text-sm">{t("إلغاء", "Cancel")}</button>
+        </div>
+      </form>
+    </div>
+  );
 }
-function StatCard({label,value,tone="neutral"}) {
-  const color=tone==="good"?"text-good":tone==="bad"?"text-bad":"text-teal-900";
-  return <div className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-4 text-center"><p className={`font-display font-extrabold text-2xl ${color}`}>{value}</p><p className="font-body text-ink/60 text-sm mt-1">{label}</p></div>;
+
+function MeetingList({ items, availability, onAvailability, onExcuse, event = false, t, lang }) {
+  if (!items.length) return <p className="text-sm font-body opacity-45">{event ? t("مفيش أحداث مجدولة دلوقتي", "No scheduled events") : t("مفيش لقاءات مجدولة دلوقتي", "No scheduled meetings")}</p>;
+  return (
+    <ul className="space-y-3">
+      {items.map((m) => {
+        const available = !!availability[m.id];
+        return (
+          <li key={m.id} className="border-b border-ink/5 dark:border-white/10 pb-3 last:border-0">
+            <div className="flex justify-between gap-3">
+              <div>
+                <p className="font-semibold text-sm">{m.title}</p>
+                <p className="text-xs opacity-60">📍 {m.location || "—"}</p>
+                {m.notes && <p className="text-xs opacity-60">{m.notes}</p>}
+                {m.attachmentURL && <a href={m.attachmentURL} target="_blank" rel="noreferrer" className="text-xs text-teal-800 dark:text-gold-400 underline block mt-1">📎 {m.attachmentName || t("الملف المرفق", "Attachment")}</a>}
+              </div>
+              <span className="text-xs text-teal-800 dark:text-gold-400 whitespace-nowrap font-semibold">
+                {m.date?.toDate?.().toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { dateStyle: "short", timeStyle: "short" })}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <button onClick={() => onAvailability(m.id)} className={`py-2 rounded-lg text-xs font-bold border ${available ? "bg-good/15 text-good border-good" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                {available ? t("✓ مؤكد — متاح", "✓ Confirmed") : t("أكد حضورك", "Confirm RSVP")}
+              </button>
+              <button onClick={() => onExcuse(m)} className="py-2 rounded-lg text-xs font-bold border border-bad/30 text-bad bg-bad/5">
+                {t("أعتذر", "Excuse")}
+              </button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ProfileRow({ label, value, dir }) {
+  return (
+    <div className="flex justify-between gap-4 py-2.5">
+      <span className="opacity-55">{label}</span>
+      <span className="font-semibold text-left" dir={dir}>{value}</span>
+    </div>
+  );
+}
+
+function StatCard({ label, value, tone = "neutral" }) {
+  const color = tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : tone === "gold" ? "text-gold-600 dark:text-gold-400" : "text-teal-900 dark:text-sand-50";
+  return (
+    <div className="bg-sand-50 dark:bg-white/5 rounded-xl border border-teal-900/5 dark:border-white/10 p-3 text-center">
+      <p className={`font-display font-extrabold text-2xl ${color}`}>{value}</p>
+      <p className="font-body opacity-65 text-xs mt-0.5">{label}</p>
+    </div>
+  );
 }

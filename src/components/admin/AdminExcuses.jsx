@@ -2,77 +2,156 @@ import { useEffect, useState } from "react";
 import { collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
+import { getTelLink, getWhatsAppLink } from "../../lib/constants";
 
-// الاعتذارات خاصة بقواد الفريق/المدرسة بس، السوبر أدمن العام مش بيشوفها إلا لو هو نفسه قائد فريق
 export default function AdminExcuses() {
-  const { adminTeamIds, adminSchoolIds } = useAuth();
+  const { isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
   const [excuses, setExcuses] = useState([]);
+  const [studentsMap, setStudentsMap] = useState({});
+  const [replies, setReplies] = useState({});
+
+  // تحميل بيانات أرقام التليفون والواتساب لأعضاء الفريق للتواصل الفوري
+  useEffect(() => {
+    const done = (snap) => {
+      const map = {};
+      snap.docs.forEach((d) => { map[d.id] = { id: d.id, ...d.data() }; });
+      setStudentsMap(map);
+    };
+    if (isSuperAdmin) return onSnapshot(collection(db, "students"), done);
+    if (adminTeamIds.length > 0) {
+      return onSnapshot(query(collection(db, "students"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
+    }
+    if (adminSchoolIds.length > 0) {
+      return onSnapshot(query(collection(db, "students"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
+    }
+  }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
   useEffect(() => {
     const unsubs = [];
     let combined = {};
-
     const flush = () => {
       const list = Object.values(combined);
       list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       setExcuses(list);
     };
 
-    adminTeamIds.forEach((teamId) => {
-      const q = query(collection(db, "excuses"), where("teamId", "==", teamId));
-      unsubs.push(onSnapshot(q, (snap) => {
+    if (isSuperAdmin) {
+      unsubs.push(onSnapshot(collection(db, "excuses"), (snap) => {
+        combined = {};
         snap.docs.forEach((d) => { combined[d.id] = { id: d.id, ...d.data() }; });
         flush();
       }));
-    });
-
-    adminSchoolIds.forEach((schoolId) => {
-      const q = query(collection(db, "excuses"), where("schoolId", "==", schoolId));
-      unsubs.push(onSnapshot(q, (snap) => {
-        snap.docs.forEach((d) => { combined[d.id] = { id: d.id, ...d.data() }; });
-        flush();
-      }));
-    });
+    } else {
+      adminTeamIds.forEach((teamId) => {
+        const q = query(collection(db, "excuses"), where("teamId", "==", teamId));
+        unsubs.push(onSnapshot(q, (snap) => {
+          snap.docs.forEach((d) => { combined[d.id] = { id: d.id, ...d.data() }; });
+          flush();
+        }));
+      });
+      adminSchoolIds.forEach((schoolId) => {
+        const q = query(collection(db, "excuses"), where("schoolId", "==", schoolId));
+        unsubs.push(onSnapshot(q, (snap) => {
+          snap.docs.forEach((d) => { combined[d.id] = { id: d.id, ...d.data() }; });
+          flush();
+        }));
+      });
+    }
 
     return () => unsubs.forEach((u) => u());
-  }, [adminTeamIds.join(","), adminSchoolIds.join(",")]);
+  }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
-  if (adminTeamIds.length === 0 && adminSchoolIds.length === 0) {
-    return <p className="text-sm font-body text-ink/40">الاعتذارات خاصة بقواد الفرق/المدارس بس. إنت مش قائد فريق أو مدرسة حاليًا.</p>;
+  const decide = async (x, status) => {
+    const adminReply = (replies[x.id] || "").trim();
+    await updateDoc(doc(db, "excuses", x.id), {
+      status,
+      ...(adminReply ? { adminReply } : {}),
+    });
+  };
+
+  if (!isSuperAdmin && adminTeamIds.length === 0 && adminSchoolIds.length === 0) {
+    return <p className="text-sm font-body text-ink/40">الاعتذارات خاصة بقواد الفرق/المدارس بس.</p>;
   }
 
   return (
     <div className="space-y-3">
-      {excuses.map((x) => (
-        <div key={x.id} className="bg-white rounded-xl2 shadow-sm border border-teal-900/5 p-4">
-          <div className="flex justify-between gap-3">
-            <div>
-              <b className="font-body text-teal-900">{x.studentName}</b>
-              <p className="text-sm font-body mt-1">{x.meetingTitle}</p>
-              <p className="text-sm font-body text-ink/70 mt-2">سبب الاعتذار: {x.reason}</p>
+      {excuses.map((x) => {
+        const st = studentsMap[x.studentId];
+        const phone = x.studentPhone || st?.phone || "";
+        const waPhone = x.studentWhatsapp || st?.whatsapp || phone;
+        const waMsg = `أهلاً ${x.studentName}، بخصوص اعتذارك عن "${x.meetingTitle}" في خدمة الرياضة بمصر`;
+
+        return (
+          <div key={x.id} className="bg-white rounded-xl2 shadow-sm border border-teal-900/10 p-4 space-y-3">
+            <div className="flex flex-wrap justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <b className="font-body text-teal-900">{x.studentName}</b>
+                  {st?.teamName && (
+                    <span className="text-[10px] font-body bg-sand-100 text-teal-950 px-2 py-0.5 rounded-full">
+                      فريق {st.teamName}
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-body font-semibold mt-1">{x.meetingTitle}</p>
+                <p className="text-sm font-body text-ink/70 mt-1">سبب الاعتذار: {x.reason}</p>
+              </div>
+              <span className={`text-xs font-body font-bold px-2.5 py-1 rounded-full h-fit whitespace-nowrap ${
+                x.status === "new" ? "bg-gold-500/20 text-teal-950" : x.status === "accepted" ? "bg-good/15 text-good" : "bg-bad/15 text-bad"
+              }`}>
+                {x.status === "new" ? "جديد" : x.status === "accepted" ? "مقبول ✓" : "مرفوض"}
+              </span>
             </div>
-            <span className="text-xs font-body text-ink/40 whitespace-nowrap">
-              {x.status === "new" ? "جديد" : x.status === "accepted" ? "مقبول" : "مرفوض"}
-            </span>
+
+            {/* أزرار التواصل الفوري مع صاحب الاعتذار */}
+            {(phone || waPhone) && (
+              <div className="flex flex-wrap gap-2">
+                {phone && (
+                  <a href={getTelLink(phone)} className="inline-flex items-center gap-1.5 bg-teal-900 text-sand-50 px-3 py-1.5 rounded-lg text-xs font-body font-bold">
+                    📞 اتصال تليفون ({phone})
+                  </a>
+                )}
+                {waPhone && (
+                  <a href={getWhatsAppLink(waPhone, waMsg)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 bg-good text-white px-3 py-1.5 rounded-lg text-xs font-body font-bold">
+                    💬 تواصل واتساب
+                  </a>
+                )}
+              </div>
+            )}
+
+            {x.adminReply && (
+              <p className="text-xs font-body bg-sand-50 rounded-lg p-2.5 text-teal-950">
+                <b>رد القائد:</b> {x.adminReply}
+              </p>
+            )}
+
+            {x.status === "new" && (
+              <div className="space-y-2 pt-2 border-t border-ink/5">
+                <input
+                  value={replies[x.id] || ""}
+                  onChange={(e) => setReplies((r) => ({ ...r, [x.id]: e.target.value }))}
+                  placeholder="رد اختياري للعضو (مثال: بالتوفيق في الامتحان، متنساش تسأل عن ملخص الجلسة)"
+                  className="field-input text-xs py-2"
+                />
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => decide(x, "accepted")}
+                    className="bg-good text-white px-4 py-2 rounded-lg text-xs font-body font-bold"
+                  >
+                    ✓ قبول الاعتذار
+                  </button>
+                  <button
+                    onClick={() => decide(x, "rejected")}
+                    className="bg-bad text-white px-4 py-2 rounded-lg text-xs font-body font-bold"
+                  >
+                    ✕ رفض الاعتذار
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-          {x.status === "new" && (
-            <div className="flex gap-2 mt-3">
-              <button
-                onClick={() => updateDoc(doc(db, "excuses", x.id), { status: "accepted" })}
-                className="bg-good text-white px-4 py-2 rounded-lg text-xs font-body font-semibold"
-              >
-                قبول الاعتذار
-              </button>
-              <button
-                onClick={() => updateDoc(doc(db, "excuses", x.id), { status: "rejected" })}
-                className="bg-bad text-white px-4 py-2 rounded-lg text-xs font-body font-semibold"
-              >
-                رفض الاعتذار
-              </button>
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
       {excuses.length === 0 && <p className="text-sm font-body text-ink/40">لا توجد اعتذارات دلوقتي.</p>}
     </div>
   );

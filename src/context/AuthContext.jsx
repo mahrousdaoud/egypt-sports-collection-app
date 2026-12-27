@@ -1,10 +1,29 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { signInWithPopup, signOut as firebaseSignOut, onAuthStateChanged } from "firebase/auth";
-import { arrayUnion, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { collection, doc, getDoc, onSnapshot, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { auth, googleProvider, db, isAdminEmail } from "../lib/firebase";
 import { sendAppNotification } from "../lib/notifications";
+import { calculateAge, mergeSchoolsWithDefaults, mergeTeamsWithDefaults, parseMonthDay } from "../lib/constants";
 
 const AuthContext = createContext(null);
+
+async function syncPublicBirthday(uid, data) {
+  const md = parseMonthDay(data.birthDate);
+  if (!md) return;
+  try {
+    await setDoc(doc(db, "publicBirthdays", uid), {
+      userId: uid,
+      name: data.name || "",
+      teamId: data.teamId || "",
+      teamName: data.teamName || "",
+      photoURL: data.photoURL || "",
+      birthMonth: md.month,
+      birthDay: md.day,
+    });
+  } catch (e) {
+    console.warn("Could not sync publicBirthday:", e);
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -23,6 +42,9 @@ export function AuthProvider({ children }) {
     return () => { unsubTeams(); unsubSchools(); };
   }, []);
 
+  const mergedTeams = useMemo(() => mergeTeamsWithDefaults(teams), [teams]);
+  const mergedSchools = useMemo(() => mergeSchoolsWithDefaults(schools), [schools]);
+
   useEffect(() => {
     let unsubProfile = null;
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -31,8 +53,13 @@ export function AuthProvider({ children }) {
       if (fbUser) {
         const ref = doc(db, "students", fbUser.uid);
         const snap = await getDoc(ref);
-        setProfile(snap.exists() ? { id: snap.id, ...snap.data() } : null);
-        // الاستماع الفوري لأي تحديث في بيانات العضو أو صلاحياته كقائد
+        if (snap.exists()) {
+          const data = { id: snap.id, ...snap.data() };
+          setProfile(data);
+          if (data.birthDate && !data.blocked) syncPublicBirthday(fbUser.uid, data);
+        } else {
+          setProfile(null);
+        }
         unsubProfile = onSnapshot(ref, (s) => {
           if (s.exists()) setProfile({ id: s.id, ...s.data() });
         });
@@ -58,78 +85,113 @@ export function AuthProvider({ children }) {
 
   const completeRegistration = async (formData) => {
     if (!user) return;
-    const team = teams.find((t) => t.id === formData.teamId);
-    const school = schools.find((s) => s.id === formData.schoolId);
-    const isLeaderSignup = formData.accountRole === "leader";
+    const effectiveTeamId = formData.accountRole === "leader" && formData.requestedAdminTeamId
+      ? formData.requestedAdminTeamId
+      : formData.teamId;
+    const team = mergedTeams.find((t) => t.id === effectiveTeamId);
+    const reqTeam = formData.accountRole === "leader"
+      ? mergedTeams.find((t) => t.id === (formData.requestedAdminTeamId || effectiveTeamId))
+      : null;
+    const school = mergedSchools.find((s) => s.id === formData.schoolId);
+    const isLeaderRequest = formData.accountRole === "leader";
+    const autoAge = calculateAge(formData.birthDate);
+    const finalAge = autoAge !== null ? autoAge : Number(formData.age || 0);
+    const superFlag = isAdminEmail(user.email);
 
     const data = {
-      name: formData.name,
+      name: formData.name.trim(),
       email: user.email,
       photoURL: formData.photoURL || user.photoURL || "",
-      phone: formData.phone,
-      region: formData.region,
-      teamId: formData.teamId,
-      teamName: team?.name || "",
+      phone: formData.phone.trim(),
+      whatsapp: (formData.whatsapp || formData.phone).trim(),
+      birthDate: formData.birthDate || "",
+      region: formData.region.trim(),
+      teamId: effectiveTeamId,
+      teamName: team?.name || formData.teamName || "",
       schoolId: formData.schoolId || null,
       schoolName: school?.name || "",
-      age: Number(formData.age),
+      committees: Array.isArray(formData.committees) ? formData.committees : [],
+      age: finalAge,
       gender: formData.gender,
-      contribution: formData.contribution || "",
-      memberType: formData.memberType,
-      accountRole: isLeaderSignup ? "leader" : "member",
-      isAdmin: isAdminEmail(user.email),
-      adminTeamIds: isLeaderSignup && formData.teamId ? [formData.teamId] : [],
-      adminTeamId: isLeaderSignup && formData.teamId ? formData.teamId : null,
+      contribution: (formData.contribution || "").trim(),
+      memberStatus: formData.memberStatus || (formData.memberType === "old" ? "old_member" : "new_member"),
+      memberType: formData.memberType || (formData.memberStatus === "old_member" ? "old" : "new"),
+      accountRole: isLeaderRequest ? "leader" : "member",
+      isAdmin: superFlag,
+      blocked: false,
+      adminTeamIds: [],
+      adminTeamId: null,
       adminSchoolIds: [],
+      pledgeOfficerTeamIds: [],
+      requestedAdminTeamId: isLeaderRequest ? (reqTeam?.id || effectiveTeamId) : null,
+      requestedAdminTeamName: isLeaderRequest ? (reqTeam?.name || team?.name || "") : "",
+      leaderApprovalStatus: isLeaderRequest ? "pending" : "none",
       paidMonths: [],
-      points: 10, // نقاط ترحيبية عند الانضمام
+      points: 0,
       createdAt: serverTimestamp(),
     };
 
     await setDoc(doc(db, "students", user.uid), data);
+    await syncPublicBirthday(user.uid, data);
 
-    // إذا سجل كقائد فريق، يُضاف تلقائياً لقائمة قادة الفريق (يدعم تعدد القادة لنفس الفريق)
-    if (isLeaderSignup && formData.teamId) {
-      try {
-        await updateDoc(doc(db, "teams", formData.teamId), {
-          adminIds: arrayUnion(user.uid),
-        });
-      } catch (e) {
-        console.warn("Could not append leader to team doc:", e);
-      }
-    }
-
-    // إشعار لفريق العضو بانضمام عضو/قائد جديد
-    if (formData.teamId) {
+    if (effectiveTeamId) {
       await sendAppNotification({
-        title: isLeaderSignup ? `قائد جديد في فريق ${team?.name}` : `عضو جديد في فريق ${team?.name}`,
-        body: `انضم ${formData.name} (${isLeaderSignup ? "قائد فريق" : "عضو"}) إلى فريق ${team?.name}.`,
-        targetTeamId: formData.teamId,
-        targetTeamName: team?.name || "",
-        type: "member_joined",
-        createdBy: formData.name,
+        title: isLeaderRequest
+          ? `طلب أدمن جديد لفريق ${reqTeam?.name || team?.name}`
+          : `عضو جديد في فريق ${team?.name}`,
+        body: isLeaderRequest
+          ? `سجّل ${data.name} ويطلب صلاحية أدمن فريق ${reqTeam?.name || team?.name}.`
+          : `انضم ${data.name} (${data.schoolName || "الخدمة"}) إلى فريق ${team?.name}.`,
+        targetTeamId: isLeaderRequest ? "super_admin" : effectiveTeamId,
+        targetTeamName: isLeaderRequest ? "الأدمن العام" : (team?.name || ""),
+        type: isLeaderRequest ? "leader_request" : "member_joined",
+        createdBy: data.name,
       });
     }
 
     setProfile({ id: user.uid, ...data });
   };
 
-  const isSuperAdmin = !!user && (isAdminEmail(user.email) || !!profile?.isAdmin);
+  const updateProfileData = async (updates) => {
+    if (!user) return;
+    const payload = { ...updates };
+    if (payload.birthDate) {
+      const autoAge = calculateAge(payload.birthDate);
+      if (autoAge !== null) payload.age = autoAge;
+    }
+    if (payload.schoolId) {
+      const sc = mergedSchools.find((s) => s.id === payload.schoolId);
+      payload.schoolName = sc?.name || "";
+    }
+    await updateDoc(doc(db, "students", user.uid), payload);
+    await syncPublicBirthday(user.uid, { ...profile, ...payload });
+  };
+
+  const isSuperAdmin = !!user && !profile?.blocked && (isAdminEmail(user.email) || !!profile?.isAdmin);
   const adminTeamIds = Array.from(new Set([
     ...(profile?.adminTeamIds || []),
     ...(profile?.adminTeamId ? [profile.adminTeamId] : []),
   ]));
   const adminSchoolIds = profile?.adminSchoolIds || [];
-  const isTeamAdmin = adminTeamIds.length > 0;
-  const isSchoolAdmin = adminSchoolIds.length > 0;
-  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin;
+  const pledgeOfficerTeamIds = profile?.pledgeOfficerTeamIds || [];
+  const isTeamAdmin = !profile?.blocked && adminTeamIds.length > 0;
+  const isSchoolAdmin = !profile?.blocked && adminSchoolIds.length > 0;
+  const isPledgeOfficer = !profile?.blocked && pledgeOfficerTeamIds.length > 0;
+  const isWarehouseMember = !profile?.blocked && (
+    isSuperAdmin || isTeamAdmin || (profile?.committees || []).includes("warehouse")
+  );
+  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer;
+  const isPendingLeader = !isTeamAdmin && !isSuperAdmin && profile?.leaderApprovalStatus === "pending";
+  const isBlocked = !!profile?.blocked && !isAdminEmail(user?.email);
 
   const value = {
-    user, profile, loading, teams, schools,
-    isSuperAdmin, isTeamAdmin, isSchoolAdmin, isAnyAdmin,
-    adminTeamIds, adminSchoolIds,
+    user, profile, loading,
+    teams, mergedTeams, schools, mergedSchools,
+    isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer, isWarehouseMember,
+    isAnyAdmin, isPendingLeader, isBlocked,
+    adminTeamIds, adminSchoolIds, pledgeOfficerTeamIds,
     adminTeamId: adminTeamIds[0] || null,
-    signInWithGoogle, signOut, completeRegistration, refreshProfile,
+    signInWithGoogle, signOut, completeRegistration, updateProfileData, refreshProfile,
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

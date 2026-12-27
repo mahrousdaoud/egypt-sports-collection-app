@@ -1,104 +1,242 @@
-import { useEffect, useState } from "react";
-import { collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
+import { useEffect, useMemo, useState } from "react";
+import { arrayRemove, arrayUnion, collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
+import { useSettings } from "../../context/AppSettingsContext";
+import {
+  POINTS_PER_ATTENDANCE,
+  computeAttendanceStats,
+  formatArabicDate,
+  formatBirthDateArabic,
+  getCommitteeLabel,
+  getTelLink,
+  getWhatsAppLink,
+  isBirthdayToday,
+} from "../../lib/constants";
 
 export default function StudentDetailModal({ student, onClose }) {
-  const { isSuperAdmin } = useAuth();
-  const [schools, setSchools] = useState([]);
+  const { isSuperAdmin, mergedTeams, mergedSchools } = useAuth();
+  const { t, lang } = useSettings();
   const [schoolId, setSchoolId] = useState(student?.schoolId || "");
+  const [attendance, setAttendance] = useState([]);
+  const [meetings, setMeetings] = useState({});
+  const [excuses, setExcuses] = useState([]);
+  const [blocked, setBlocked] = useState(!!student?.blocked);
+  const [liveAdminIds, setLiveAdminIds] = useState(
+    Array.from(new Set([...(student?.adminTeamIds || []), ...(student?.adminTeamId ? [student.adminTeamId] : [])]))
+  );
+  const [liveSchoolAdminIds, setLiveSchoolAdminIds] = useState(student?.adminSchoolIds || []);
+  const [livePledgeIds, setLivePledgeIds] = useState(student?.pledgeOfficerTeamIds || []);
 
   useEffect(() => {
-    if (!isSuperAdmin) return;
-    return onSnapshot(query(collection(db, "schools"), orderBy("name", "asc")),
-      (s) => setSchools(s.docs.map((d) => ({ id: d.id, ...d.data() }))));
-  }, [isSuperAdmin]);
+    if (!student?.id) return;
+    const u1 = onSnapshot(query(collection(db, "attendanceRecords"), where("studentId", "==", student.id)), (s) =>
+      setAttendance(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+    );
+    const u2 = onSnapshot(collection(db, "meetings"), (s) => {
+      const map = {};
+      s.docs.forEach((d) => { map[d.id] = { id: d.id, ...d.data() }; });
+      setMeetings(map);
+    });
+    const u3 = onSnapshot(query(collection(db, "excuses"), where("studentId", "==", student.id)), (s) =>
+      setExcuses(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)))
+    );
+    return () => { u1(); u2(); u3(); };
+  }, [student?.id]);
+
+  const currentYear = new Date().getFullYear();
+  const yearStats = useMemo(() => computeAttendanceStats(attendance, meetings, currentYear), [attendance, meetings, currentYear]);
+  const allStats = useMemo(() => computeAttendanceStats(attendance, meetings, null), [attendance, meetings]);
 
   if (!student) return null;
 
-  const isLeader = (student.adminTeamIds || []).length > 0 || student.accountRole === "leader";
-  const cleanPhone = (student.phone || "").replace(/[^0-9]/g, "");
-  const waPhone = cleanPhone.startsWith("0") ? "2" + cleanPhone : cleanPhone;
-
-  const rows = [
-    ["الاسم", student.name],
-    ["الصفة", isLeader ? "⭐ قائد فريق" : "عضو"],
-    ["الإيميل", student.email],
-    ["الموبايل", student.phone],
-    ["المنطقة", student.region],
-    ["الفريق", student.teamName],
-    ["السن", student.age],
-    ["النوع", student.gender === "male" ? "ولد" : "بنت"],
-    ["نوع المدرسة", student.memberType === "new" ? "مدرسة جديدة" : "مدرسة قديمة"],
-    ["هيقدم إيه للفريق", student.contribution || "—"],
-    ["التعهد المدفوع", (student.paidMonths || []).length + " شهر"],
-  ];
+  const isLeader = liveAdminIds.length > 0;
+  const waPhone = student.whatsapp || student.phone || "";
+  const bdayToday = isBirthdayToday(student.birthDate);
 
   const assignSchool = async (e) => {
     const newSchoolId = e.target.value;
     setSchoolId(newSchoolId);
-    const school = schools.find((s) => s.id === newSchoolId);
+    const school = mergedSchools.find((s) => s.id === newSchoolId);
     await updateDoc(doc(db, "students", student.id), {
       schoolId: newSchoolId || null,
       schoolName: school?.name || "",
     });
   };
 
+  const toggleTeamAdmin = async (team) => {
+    const has = liveAdminIds.includes(team.id);
+    const next = has ? liveAdminIds.filter((id) => id !== team.id) : [...liveAdminIds, team.id];
+    setLiveAdminIds(next);
+    await updateDoc(doc(db, "students", student.id), {
+      adminTeamIds: has ? arrayRemove(team.id) : arrayUnion(team.id),
+      adminTeamId: next[0] || null,
+      accountRole: next.length > 0 ? "leader" : "member",
+      ...(has ? {} : { leaderApprovalStatus: "approved" }),
+    });
+    await updateDoc(doc(db, "teams", team.id), {
+      adminIds: has ? arrayRemove(student.id) : arrayUnion(student.id),
+    }).catch(() => {});
+  };
+
+  const toggleSchoolAdmin = async (sc) => {
+    const has = liveSchoolAdminIds.includes(sc.id);
+    const next = has ? liveSchoolAdminIds.filter((id) => id !== sc.id) : [...liveSchoolAdminIds, sc.id];
+    setLiveSchoolAdminIds(next);
+    await updateDoc(doc(db, "students", student.id), {
+      adminSchoolIds: has ? arrayRemove(sc.id) : arrayUnion(sc.id),
+    });
+  };
+
+  const togglePledgeOfficer = async (team) => {
+    const has = livePledgeIds.includes(team.id);
+    const next = has ? livePledgeIds.filter((id) => id !== team.id) : [...livePledgeIds, team.id];
+    setLivePledgeIds(next);
+    await updateDoc(doc(db, "students", student.id), {
+      pledgeOfficerTeamIds: has ? arrayRemove(team.id) : arrayUnion(team.id),
+    });
+  };
+
+  const toggleBlock = async () => {
+    const next = !blocked;
+    setBlocked(next);
+    await updateDoc(doc(db, "students", student.id), { blocked: next });
+  };
+
+  const rows = [
+    [t("حالة العضوية", "Membership"), student.memberStatus === "old_member" ? t("🏅 عضو قديم", "🏅 Existing") : t("🌱 عضو جديد", "🌱 New")],
+    [t("المدرسة", "School"), student.schoolName || "—"],
+    [t("أدمن مدرسة؟", "School Admin?"), liveSchoolAdminIds.length ? liveSchoolAdminIds.map((id) => mergedSchools.find((s) => s.id === id)?.name || id).join("، ") : t("لا", "No")],
+    [t("أدمن فريق؟", "Team Admin?"), liveAdminIds.length ? liveAdminIds.map((id) => mergedTeams.find((tm) => tm.id === id)?.name || id).join("، ") : t("لا", "No")],
+    [t("مسؤول التعهد؟", "Pledge Officer?"), livePledgeIds.length ? livePledgeIds.map((id) => mergedTeams.find((tm) => tm.id === id)?.name || id).join("، ") : t("لا", "No")],
+    [t("اللجان", "Committees"), (student.committees || []).length ? student.committees.map((c) => getCommitteeLabel(c, lang)).join("، ") : "—"],
+    [t("الإيميل", "Email"), student.email],
+    [t("رقم التليفون", "Phone"), student.phone || "—"],
+    [t("رقم الواتساب", "WhatsApp"), waPhone || "—"],
+    [t("تاريخ الميلاد", "Birthday"), formatBirthDateArabic(student.birthDate, lang)],
+    [t("السن", "Age"), student.age ? `${student.age}` : "—"],
+    [t("المنطقة", "Region"), student.region || "—"],
+    [t("الفريق", "Team"), student.teamName || "—"],
+    [t("النوع", "Gender"), student.gender === "male" ? t("ولد", "Male") : t("بنت", "Female")],
+    [t("هيقدم إيه للفريق", "Contribution"), student.contribution || "—"],
+    [t("التعهد المدفوع", "Paid Pledges"), `${(student.paidMonths || []).length} ${t("شهر", "months")}`],
+  ];
+
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl2 shadow-lg max-w-lg w-full p-6 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-3 mb-4">
-          {student.photoURL ? (
-            <img src={student.photoURL} className="w-16 h-16 rounded-full object-cover border-2 border-gold-500 shadow" alt={student.name} />
-          ) : (
-            <div className="w-16 h-16 rounded-full bg-teal-900 text-sand-50 flex items-center justify-center font-display font-bold text-xl">
-              {student.name?.[0]}
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="card max-w-xl w-full p-6 max-h-[90vh] overflow-y-auto space-y-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {student.photoURL ? (
+              <img src={student.photoURL} className="w-16 h-16 rounded-full object-cover border-2 border-gold-500 shadow" alt={student.name} />
+            ) : (
+              <div className="w-16 h-16 rounded-full bg-teal-900 text-sand-50 flex items-center justify-center font-display font-bold text-xl">{student.name?.[0]}</div>
+            )}
+            <div>
+              <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">{student.name}</h3>
+              <p className="text-xs font-body text-ink/60 dark:text-sand-100/60">
+                {t("فريق", "Team")} {student.teamName} · {isLeader ? t("أدمن فريق", "Team Admin") : t("عضو", "Member")}
+              </p>
+              {bdayToday && <span className="inline-block mt-1 text-[11px] bg-gold-500 text-teal-950 font-bold px-2 py-0.5 rounded-full">🎂 {t("عيد ميلاده النهاردة!", "Birthday today!")}</span>}
             </div>
-          )}
-          <div>
-            <h3 className="font-display font-bold text-lg text-teal-950">{student.name}</h3>
-            <p className="text-xs font-body text-ink/60">فريق {student.teamName} · {isLeader ? "قائد فريق" : "عضو"}</p>
           </div>
+          <button onClick={onClose} className="text-lg">✕</button>
         </div>
 
-        {/* أزرار التواصل السريع للقائد */}
-        {cleanPhone && (
-          <div className="grid grid-cols-2 gap-2 mb-4">
-            <a
-              href={`tel:${cleanPhone}`}
-              className="flex items-center justify-center gap-1.5 bg-teal-900 text-sand-50 py-2 rounded-xl text-xs font-body font-bold"
-            >
-              📞 اتصال مباشر
-            </a>
-            <a
-              href={`https://wa.me/${waPhone}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-center gap-1.5 bg-good text-white py-2 rounded-xl text-xs font-body font-bold"
-            >
-              💬 واتساب
-            </a>
+        {/* تواصل سريع */}
+        {(student.phone || waPhone) && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {student.phone && <a href={getTelLink(student.phone)} className="text-center bg-teal-900 text-sand-50 py-2.5 rounded-xl text-xs font-body font-bold">📞 {t("اتصال", "Call")}</a>}
+            {waPhone && <a href={getWhatsAppLink(waPhone, `أهلاً ${student.name}`)} target="_blank" rel="noreferrer" className="text-center bg-good text-white py-2.5 rounded-xl text-xs font-body font-bold">💬 {t("واتساب", "WhatsApp")}</a>}
+            {isSuperAdmin && (
+              <button onClick={toggleBlock} className={`py-2.5 rounded-xl text-xs font-body font-bold ${blocked ? "bg-good text-white" : "bg-bad/15 text-bad"}`}>
+                {blocked ? t("فك البلوك", "Unblock") : t("🚫 بلوك", "🚫 Block")}
+              </button>
+            )}
           </div>
         )}
 
+        {/* ملخص الحضور والأحداث والنقاط */}
+        <div className="grid grid-cols-4 gap-2 bg-sand-50 dark:bg-white/5 rounded-xl p-3 text-center">
+          <div><p className="font-display font-extrabold text-xl text-good">{yearStats.presentCount}</p><p className="text-[11px] opacity-60">{t("حضر", "Present")}</p></div>
+          <div><p className="font-display font-extrabold text-xl text-bad">{yearStats.absentCount}</p><p className="text-[11px] opacity-60">{t("غاب", "Absent")}</p></div>
+          <div><p className="font-display font-extrabold text-xl text-teal-900 dark:text-sand-50">{allStats.eventsAttendedCount}</p><p className="text-[11px] opacity-60">{t("أحداث", "Events")}</p></div>
+          <div><p className="font-display font-extrabold text-xl text-gold-600 dark:text-gold-400">{yearStats.points}</p><p className="text-[11px] opacity-60">{t("نقاط", "Points")}</p></div>
+        </div>
+
+        {/* سجل اللقاءات بالاسم */}
+        {allStats.all.length > 0 && (
+          <div className="space-y-1.5">
+            <h4 className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">{t("سجل اللقاءات والأحداث", "Sessions Log")}</h4>
+            <div className="max-h-36 overflow-y-auto divide-y divide-ink/5 dark:divide-white/10 border border-ink/10 dark:border-white/10 rounded-xl">
+              {allStats.all.map((r) => (
+                <div key={r.id || r.meetingId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs font-body">
+                  <div>
+                    <p className="font-bold">{r.meetingType === "event" ? "🎉 " : ""}{r.meetingTitle}</p>
+                    <p className="text-[10px] opacity-50">{formatArabicDate(r.dateObj, lang)}</p>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full font-bold ${r.present ? "bg-good/15 text-good" : "bg-bad/15 text-bad"}`}>
+                    {r.present ? `+${POINTS_PER_ATTENDANCE}` : "0"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* تفاصيل العضو */}
         <div className="space-y-1">
           {rows.map(([l, v]) => (
-            <div key={l} className="flex justify-between gap-4 text-sm font-body border-b py-2">
-              <span className="text-ink/50">{l}</span>
-              <span className="text-ink font-medium text-left">{v}</span>
+            <div key={l} className="flex justify-between gap-4 text-xs sm:text-sm font-body border-b border-ink/5 dark:border-white/10 py-1.5">
+              <span className="opacity-55">{l}</span>
+              <span className="font-medium text-left">{v}</span>
             </div>
           ))}
-          {isSuperAdmin && (
-            <div className="flex justify-between items-center gap-4 text-sm font-body py-2">
-              <span className="text-ink/50">المدرسة (إدارة)</span>
-              <select value={schoolId} onChange={assignSchool} className="border border-ink/15 rounded-lg px-2 py-1 text-sm">
-                <option value="">بدون</option>
-                {schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </div>
+
+        {isSuperAdmin && (
+          <div className="space-y-3 pt-2 border-t border-ink/10 dark:border-white/10">
+            <div className="flex justify-between items-center gap-3 text-xs font-body">
+              <span className="font-bold">{t("نقل لمدرسة:", "School:")}</span>
+              <select value={schoolId} onChange={assignSchool} className="field-input w-auto py-1 text-xs">
+                <option value="">{t("بدون", "None")}</option>
+                {mergedSchools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
-          )}
-        </div>
-        <button onClick={onClose} className="w-full mt-5 bg-teal-900 text-sand-50 font-body font-semibold py-2.5 rounded-xl">إغلاق</button>
+            <div>
+              <p className="text-xs font-bold mb-1.5">{t("أدمن فريق:", "Team Admin:")}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {mergedTeams.map((tm) => (
+                  <button key={tm.id} type="button" onClick={() => toggleTeamAdmin(tm)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${liveAdminIds.includes(tm.id) ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                    {liveAdminIds.includes(tm.id) ? `✓ ${tm.name}` : `+ ${tm.name}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-bold mb-1.5">{t("مسؤول التعهد:", "Pledge Officer:")}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {mergedTeams.map((tm) => (
+                  <button key={tm.id} type="button" onClick={() => togglePledgeOfficer(tm)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${livePledgeIds.includes(tm.id) ? "bg-good text-white border-good" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                    {livePledgeIds.includes(tm.id) ? `💰 ${tm.name}` : `+ ${tm.name}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-bold mb-1.5">{t("أدمن مدرسة:", "School Admin:")}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {mergedSchools.map((sc) => (
+                  <button key={sc.id} type="button" onClick={() => toggleSchoolAdmin(sc)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${liveSchoolAdminIds.includes(sc.id) ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                    {liveSchoolAdminIds.includes(sc.id) ? `🏫 ${sc.name}` : `+ ${sc.name}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <button onClick={onClose} className="w-full bg-teal-900 text-sand-50 font-body font-semibold py-2.5 rounded-xl">{t("إغلاق", "Close")}</button>
       </div>
     </div>
   );
