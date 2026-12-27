@@ -27,6 +27,9 @@ export default function StudentDetailModal({ student, onClose }) {
   );
   const [liveSchoolAdminIds, setLiveSchoolAdminIds] = useState(student?.adminSchoolIds || []);
   const [livePledgeIds, setLivePledgeIds] = useState(student?.pledgeOfficerTeamIds || []);
+  const [liveExcuseIds, setLiveExcuseIds] = useState(student?.excuseOfficerTeamIds || []);
+  const [liveWarehouseAdmin, setLiveWarehouseAdmin] = useState(!!student?.warehouseAdmin);
+  const [liveReportsAdmin, setLiveReportsAdmin] = useState(!!student?.reportsAdmin);
 
   useEffect(() => {
     if (!student?.id) return;
@@ -95,6 +98,20 @@ export default function StudentDetailModal({ student, onClose }) {
     await updateDoc(doc(db, "students", student.id), {
       pledgeOfficerTeamIds: has ? arrayRemove(team.id) : arrayUnion(team.id),
     });
+  };
+
+  const toggleExcuseOfficer = async (team) => {
+    const has = liveExcuseIds.includes(team.id);
+    const next = has ? liveExcuseIds.filter((id) => id !== team.id) : [...liveExcuseIds, team.id];
+    setLiveExcuseIds(next);
+    await updateDoc(doc(db, "students", student.id), {
+      excuseOfficerTeamIds: has ? arrayRemove(team.id) : arrayUnion(team.id),
+    });
+  };
+
+  const toggleSimpleRole = async (field, setter, current) => {
+    setter(!current);
+    await updateDoc(doc(db, "students", student.id), { [field]: !current });
   };
 
   const toggleBlock = async () => {
@@ -222,6 +239,24 @@ export default function StudentDetailModal({ student, onClose }) {
                   </button>
                 ))}
               </div>
+            </div>
+            <div>
+              <p className="text-xs font-bold mb-1.5">{t("أدمن الاعتذارات لكل فريق:", "Excuse Admin:")}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {mergedTeams.map((tm) => (
+                  <button key={tm.id} type="button" onClick={() => toggleExcuseOfficer(tm)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${liveExcuseIds.includes(tm.id) ? "bg-teal-800 text-gold-400 border-teal-800" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                    {liveExcuseIds.includes(tm.id) ? `📩 ${tm.name}` : `+ ${tm.name}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => toggleSimpleRole("warehouseAdmin", setLiveWarehouseAdmin, liveWarehouseAdmin)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${liveWarehouseAdmin ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                {liveWarehouseAdmin ? t("📦 أدمن المخزن ✓", "📦 Warehouse Admin ✓") : t("+ أدمن المخزن", "+ Warehouse Admin")}
+              </button>
+              <button type="button" onClick={() => toggleSimpleRole("reportsAdmin", setLiveReportsAdmin, liveReportsAdmin)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${liveReportsAdmin ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                {liveReportsAdmin ? t("📑 أدمن التقارير ✓", "📑 Reports Admin ✓") : t("+ أدمن التقارير", "+ Reports Admin")}
+              </button>
             </div>
             <div>
               <p className="text-xs font-bold mb-1.5">{t("أدمن مدرسة:", "School Admin:")}</p>

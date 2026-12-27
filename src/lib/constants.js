@@ -51,14 +51,32 @@ export function getInventoryStatus(available, total) {
 }
 
 export function normalizeArabicTeamName(name = "") {
-  return name.trim().replace(/^فريق\s+/, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+  const cleaned = name
+    .trim()
+    .replace(/^فريق\s+/, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه");
+  // توحيد فريق "الجمعية" و"جمعية خلاص النفوس" كفريق واحد ومنع التكرار
+  if (cleaned === "الجمعيه" || cleaned.includes("جمعيه خلاص النفوس") || cleaned.includes("خلاص النفوس")) {
+    return "الجمعيه";
+  }
+  return cleaned;
 }
 
 export function mergeTeamsWithDefaults(firestoreTeams = []) {
-  const result = [...firestoreTeams];
-  const existingKeys = new Set(result.map((t) => normalizeArabicTeamName(t.name)));
+  const result = [];
+  const existingKeys = new Set();
+  for (const tm of firestoreTeams) {
+    const key = normalizeArabicTeamName(tm.name);
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    result.push(tm);
+  }
   for (const def of DEFAULT_TEAMS) {
-    if (!existingKeys.has(normalizeArabicTeamName(def.name))) {
+    const key = normalizeArabicTeamName(def.name);
+    if (!existingKeys.has(key)) {
+      existingKeys.add(key);
       result.push({ ...def, isDefaultPlaceholder: true });
     }
   }

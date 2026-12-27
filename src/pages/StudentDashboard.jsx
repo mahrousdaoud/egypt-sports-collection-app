@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where, orderBy, setDoc, updateDoc, Timestamp } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "../lib/firebase";
+import { useSearchParams } from "react-router-dom";
+import { addDoc, collection, doc, onSnapshot, query, where, orderBy, setDoc, updateDoc, Timestamp } from "firebase/firestore";
+import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
 import Leaders from "./Leaders";
 import Warehouse from "./Warehouse";
+import Reports from "./Reports";
+import CommunityGroup from "../components/CommunityGroup";
 import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
 import {
@@ -30,17 +32,24 @@ export default function StudentDashboard() {
   const { user, profile, mergedTeams, mergedSchools, isTeamAdmin, isSuperAdmin, isPendingLeader, updateProfileData } = useAuth();
   const { t, lang } = useSettings();
 
-  const [activeTab, setActiveTab] = useState("home");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTabState] = useState(searchParams.get("tab") || "home");
+
+  useEffect(() => {
+    const paramTab = searchParams.get("tab");
+    if (paramTab) setActiveTabState(paramTab);
+  }, [searchParams]);
+
+  const setActiveTab = (k) => {
+    setActiveTabState(k);
+    setSearchParams({ tab: k });
+  };
   const [allMeetings, setAllMeetings] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [attendanceFilter, setAttendanceFilter] = useState("all");
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [availability, setAvailability] = useState({});
   const [posts, setPosts] = useState([]);
-  const [postText, setPostText] = useState("");
-  const [postFile, setPostFile] = useState(null);
-  const [postScope, setPostScope] = useState("all"); // الكل افتراضياً زي ما طلب المستخدم
-  const [posting, setPosting] = useState(false);
   const [excuseOpen, setExcuseOpen] = useState(null);
   const [excuseReason, setExcuseReason] = useState("");
   const [excuses, setExcuses] = useState([]);
@@ -60,6 +69,7 @@ export default function StudentDashboard() {
     ["meetings", t("اللقاءات وأحداثنا", "Events"), "📅"],
     ["attendance", t("حضوري ونقاطي", "Points"), "🏆"],
     ["community", t("المجموعة", "Group"), "💬"],
+    ["reports", t("التقارير", "Reports"), "📑"],
     ["leaders", t("القادة", "Leaders"), "⭐"],
     ["warehouse", t("المخزن", "Store"), "📦"],
     ["profile", t("حسابي", "Profile"), "👤"],
@@ -198,64 +208,6 @@ export default function StudentDashboard() {
     }
   };
 
-  const publishPost = async (e) => {
-    e.preventDefault();
-    if (!postText.trim() && !postFile) return;
-    setPosting(true);
-    try {
-      let attachmentUrl = "";
-      let attachmentName = "";
-      let isImage = false;
-      if (postFile) {
-        const safe = postFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        isImage = (postFile.type || "").startsWith("image/");
-        const storageRef = ref(storage, `teamPosts/${postScope === "all" ? "all" : profile.teamId}/${user.uid}/${Date.now()}_${safe}`);
-        await uploadBytes(storageRef, postFile);
-        attachmentUrl = await getDownloadURL(storageRef);
-        attachmentName = postFile.name;
-      }
-
-      const isGlobal = postScope === "all";
-      await addDoc(collection(db, "teamPosts"), {
-        teamId: profile.teamId || null,
-        schoolId: profile.schoolId || null,
-        teamName: profile.teamName || "",
-        scope: isGlobal ? "all" : "team",
-        authorId: user.uid,
-        authorName: profile.name,
-        authorPhoto: profile.photoURL || "",
-        text: postText.trim(),
-        imageUrl: isImage ? attachmentUrl : "",
-        fileUrl: !isImage ? attachmentUrl : "",
-        fileName: !isImage ? attachmentName : "",
-        createdAt: Timestamp.now(),
-      });
-
-      await sendAppNotification({
-        title: isGlobal ? `منشور جديد من ${profile.name}` : `منشور في فريق ${profile.teamName}`,
-        body: postText.trim() ? postText.trim().slice(0, 100) : (isImage ? "شارك صورة جديدة" : `شارك ملف: ${attachmentName}`),
-        targetTeamId: isGlobal ? "all" : profile.teamId,
-        targetTeamName: isGlobal ? "كل الفرق" : profile.teamName,
-        type: "post",
-        createdBy: profile.name,
-      });
-
-      setPostText("");
-      setPostFile(null);
-      const fi = document.getElementById("post-file-input");
-      if (fi) fi.value = "";
-    } catch (err) {
-      alert(err.message);
-    } finally {
-      setPosting(false);
-    }
-  };
-
-  const deletePost = async (post) => {
-    if (!confirm(t("متأكد إنك عايز تحذف المنشور ده؟", "Delete this post?"))) return;
-    await deleteDoc(doc(db, "teamPosts", post.id));
-  };
-
   const sendExcuse = async () => {
     if (!excuseOpen || !excuseReason.trim()) return;
     try {
@@ -274,11 +226,12 @@ export default function StudentDashboard() {
         createdAt: Timestamp.now(),
       });
       await sendAppNotification({
-        title: `اعتذار جديد من ${profile.name}`,
-        body: `اعتذار عن: ${excuseOpen.title}`,
+        title: `📩 اعتذار جديد من ${profile.name} (${profile.teamName})`,
+        body: `اعتذار عن: ${excuseOpen.title} — السبب: ${excuseReason.trim()}`,
         targetTeamId: profile.teamId,
         targetTeamName: profile.teamName,
         type: "excuse",
+        link: "/admin?tab=excuses",
         createdBy: profile.name,
       });
       setExcuseOpen(null);
@@ -663,77 +616,11 @@ export default function StudentDashboard() {
           </div>
         )}
 
-        {/* ====== TAB: PUBLIC COMMUNITY GROUP ====== */}
-        {activeTab === "community" && (
-          <section className="card p-5 space-y-5">
-            <div>
-              <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">💬 {t("مجموعة خدمة الرياضة بمصر", "Community Group")}</h2>
-              <p className="text-xs font-body opacity-60">{t("اكتب أي رسالة أو ارفع صورة أو ملف (PDF, Word, Excel...) وتقدر تحذف رسالتك في أي وقت.", "Post updates, images, or files. You can delete your own posts anytime.")}</p>
-            </div>
-            <form onSubmit={publishPost} className="space-y-3">
-              <textarea value={postText} onChange={(e) => setPostText(e.target.value)} rows={3} placeholder={t("اكتب تأمل، إعلان، أو كلمة تشجيع...", "Write a message...")} className="field-input resize-none" />
-              <div className="flex flex-wrap gap-2 items-center justify-between">
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setPostScope("all")} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${postScope === "all" ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
-                    📢 {t("عام لكل التطبيق", "All Members")}
-                  </button>
-                  <button type="button" onClick={() => setPostScope("team")} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${postScope === "team" ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
-                    ⚽ {t(`فريق ${profile?.teamName} فقط`, `Team Only`)}
-                  </button>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2 items-center">
-                <input id="post-file-input" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" onChange={(e) => setPostFile(e.target.files?.[0] || null)} className="text-xs font-body flex-1" />
-                <button disabled={posting} className="bg-teal-900 text-sand-50 px-5 py-2 rounded-xl font-bold text-sm disabled:opacity-50">
-                  {posting ? t("جاري النشر...", "Posting...") : t("نشر", "Post")}
-                </button>
-              </div>
-              {postFile && <p className="text-xs text-teal-900 dark:text-gold-400">📎 {postFile.name}</p>}
-            </form>
+        {/* ====== TAB: COMMUNITY GROUP (ALL TEAMS + REACTIONS + REPLIES) ====== */}
+        {activeTab === "community" && <CommunityGroup />}
 
-            <div className="space-y-4">
-              {posts.map((p) => {
-                const canDelete = p.authorId === user?.uid || isSuperAdmin || (isTeamAdmin && p.teamId === profile?.teamId);
-                return (
-                  <article key={p.id} className="border-t border-ink/10 dark:border-white/10 pt-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        {p.authorPhoto ? (
-                          <img src={p.authorPhoto} alt="" className="w-8 h-8 rounded-full object-cover border border-gold-500" />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-teal-900/10 text-teal-900 dark:text-gold-400 flex items-center justify-center text-xs font-bold">{p.authorName?.[0]}</div>
-                        )}
-                        <div>
-                          <p className="font-bold text-sm">{p.authorName}</p>
-                          <p className="text-[10px] opacity-55">{t("فريق", "Team")} {p.teamName || "—"}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${p.scope === "team" ? "bg-gold-500/20 text-teal-950 dark:text-gold-400" : "bg-teal-900/10 dark:bg-white/10"}`}>
-                          {p.scope === "team" ? p.teamName : t("عام للجميع", "Public")}
-                        </span>
-                        {canDelete && (
-                          <button onClick={() => deletePost(p)} className="text-bad text-xs font-bold hover:underline">
-                            {t("حذف", "Delete")}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {p.text && <p className="font-body whitespace-pre-wrap mt-2 leading-7 text-sm">{p.text}</p>}
-                    {p.imageUrl && <img src={p.imageUrl} alt="" className="mt-3 max-h-80 w-full object-contain rounded-xl bg-sand-50 dark:bg-white/5" />}
-                    {p.fileUrl && (
-                      <a href={p.fileUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 bg-sand-50 dark:bg-white/10 border border-ink/10 dark:border-white/15 px-3 py-2 rounded-xl text-xs font-bold text-teal-900 dark:text-gold-400">
-                        📄 {p.fileName || t("تحميل الملف المرفق", "Download file")}
-                      </a>
-                    )}
-                    <p className="text-[11px] opacity-45 mt-2">{p.createdAt?.toDate?.().toLocaleString(lang === "ar" ? "ar-EG" : "en-US")}</p>
-                  </article>
-                );
-              })}
-              {!posts.length && <p className="text-sm opacity-45">{t("لسه مفيش منشورات.", "No posts yet.")}</p>}
-            </div>
-          </section>
-        )}
+        {/* ====== TAB: REPORTS ====== */}
+        {activeTab === "reports" && <Reports embedded />}
 
         {/* ====== TAB: LEADERS SHOWCASE ====== */}
         {activeTab === "leaders" && <Leaders embedded />}

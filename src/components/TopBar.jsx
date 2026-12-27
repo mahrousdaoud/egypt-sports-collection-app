@@ -1,15 +1,29 @@
 import { useEffect, useState } from "react";
 import { arrayUnion, collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { isBirthdayToday } from "../lib/constants";
 import { sendAppNotification } from "../lib/notifications";
 
+function resolveNotifLink(n) {
+  if (n.link && n.link !== "/") return n.link;
+  if (n.type === "meeting" || n.type === "event") return "/?tab=meetings";
+  if (n.type === "post" || n.type === "comment") return "/?tab=community";
+  if (n.type === "excuse") return "/admin?tab=excuses";
+  if (n.type === "excuse_reply") return "/?tab=profile";
+  if (n.type === "report") return "/reports";
+  if (n.type === "leader_request") return "/admin?tab=access";
+  if (n.type === "birthday") return "/?tab=home";
+  if (n.type === "warehouse") return "/warehouse";
+  return "/";
+}
+
 export default function TopBar({ title }) {
-  const { user, profile, isAnyAdmin, isSuperAdmin, isPledgeOfficer, isTeamAdmin, adminTeamIds, signOut } = useAuth();
+  const { user, profile, isAnyAdmin, isSuperAdmin, isPledgeOfficer, isExcuseOfficer, isTeamAdmin, adminTeamIds, excuseOfficerTeamIds, signOut } = useAuth();
   const { t, lang, toggleLang, isDark, toggleTheme } = useSettings();
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [openNotifs, setOpenNotifs] = useState(false);
 
@@ -30,6 +44,7 @@ export default function TopBar({ title }) {
       targetTeamId: profile.teamId || "all",
       targetTeamName: profile.teamName || "كل الفرق",
       type: "birthday",
+      link: "/?tab=home",
       createdBy: "خدمة الرياضة بمصر",
     });
   }, [user?.uid, profile?.birthDate, profile?.lastBirthdayGreetingYear]);
@@ -41,19 +56,22 @@ export default function TopBar({ title }) {
       const myTeams = new Set([
         ...(profile.teamId ? [profile.teamId] : []),
         ...(adminTeamIds || []),
+        ...(excuseOfficerTeamIds || []),
       ]);
       const list = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
         .filter((n) => {
+          // إشعار خاص بشخص محدد فقط (مثل قبول أو رفض اعتذار)
+          if (n.targetUserId) return n.targetUserId === user.uid;
           if (n.targetTeamId === "super_admin") return isSuperAdmin;
           if (!n.targetTeamId || n.targetTeamId === "all") return true;
           if (isSuperAdmin) return true;
           return myTeams.has(n.targetTeamId);
         })
-        .slice(0, 30);
+        .slice(0, 35);
       setNotifications(list);
     });
-  }, [user, profile?.teamId, isSuperAdmin, adminTeamIds?.join(",")]);
+  }, [user, profile?.teamId, isSuperAdmin, adminTeamIds?.join(","), excuseOfficerTeamIds?.join(",")]);
 
   const unreadCount = notifications.filter((n) => !(n.readBy || []).includes(user?.uid)).length;
 
@@ -61,9 +79,7 @@ export default function TopBar({ title }) {
     if (!user) return;
     const unread = notifications.filter((n) => !(n.readBy || []).includes(user.uid));
     await Promise.all(
-      unread.map((n) =>
-        updateDoc(doc(db, "notifications", n.id), { readBy: arrayUnion(user.uid) }).catch(() => {})
-      )
+      unread.map((n) => updateDoc(doc(db, "notifications", n.id), { readBy: arrayUnion(user.uid) }).catch(() => {}))
     );
   };
 
@@ -73,13 +89,23 @@ export default function TopBar({ title }) {
     if (next && unreadCount > 0) markAllRead();
   };
 
+  const handleNotifClick = (n) => {
+    setOpenNotifs(false);
+    if (user && !(n.readBy || []).includes(user.uid)) {
+      updateDoc(doc(db, "notifications", n.id), { readBy: arrayUnion(user.uid) }).catch(() => {});
+    }
+    navigate(resolveNotifLink(n));
+  };
+
   const adminBtnLabel = isSuperAdmin
     ? t("الإدارة العامة", "Super Admin")
     : isTeamAdmin
       ? t("لوحة الأدمن", "Admin")
-      : isPledgeOfficer
-        ? t("التعهد", "Pledges")
-        : t("الإدارة", "Admin");
+      : isExcuseOfficer
+        ? t("الاعتذارات", "Excuses")
+        : isPledgeOfficer
+          ? t("التعهد", "Pledges")
+          : t("الإدارة", "Admin");
 
   return (
     <div className="bg-teal-950 text-sand-50 sticky top-0 z-40 shadow-md">
@@ -98,28 +124,17 @@ export default function TopBar({ title }) {
           <Link to="/" className="text-xs font-body text-teal-100/85 hover:text-white hidden sm:inline">{t("الرئيسية", "Home")}</Link>
           <Link to="/leaders" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("القادة", "Leaders")}</Link>
           <Link to="/warehouse" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("المخزن", "Warehouse")}</Link>
-          <Link to="/about" className="text-xs font-body text-teal-100/85 hover:text-white hidden lg:inline">{t("من نحن", "About")}</Link>
+          <Link to="/reports" className="text-xs font-body text-teal-100/85 hover:text-white hidden lg:inline">{t("التقارير", "Reports")}</Link>
           <Link to="/regulations" className="text-xs font-body text-teal-100/85 hover:text-white hidden sm:inline">{t("اللائحة", "Rules")}</Link>
 
-          {/* زر اللغة عربي / EN */}
-          <button
-            onClick={toggleLang}
-            title={t("Switch to English", "التبديل إلى العربية")}
-            className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-body font-bold transition whitespace-nowrap"
-          >
+          <button onClick={toggleLang} className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-body font-bold transition">
             {lang === "ar" ? "EN" : "ع"}
           </button>
 
-          {/* زر الوضع الداكن / الفاتح */}
-          <button
-            onClick={toggleTheme}
-            title={isDark ? t("الوضع الفاتح", "Light mode") : t("الوضع الداكن", "Dark mode")}
-            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-sm leading-none transition"
-          >
+          <button onClick={toggleTheme} className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-sm leading-none transition">
             {isDark ? "☀️" : "🌙"}
           </button>
 
-          {/* جرس الإشعارات */}
           <div className="relative">
             <button onClick={toggleBell} aria-label={t("الإشعارات", "Notifications")} className="relative p-1.5 sm:p-2 rounded-lg bg-white/10 hover:bg-white/20 transition">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -136,38 +151,53 @@ export default function TopBar({ title }) {
             {openNotifs && (
               <div className={`fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto ${lang === "ar" ? "sm:left-0" : "sm:right-0"} sm:top-11 sm:w-96 bg-white dark:bg-[#1E1417] text-ink dark:text-sand-50 rounded-xl2 shadow-2xl border border-teal-900/10 dark:border-white/10 z-50 overflow-hidden`}>
                 <div className="bg-teal-900 text-sand-50 px-4 py-3 flex items-center justify-between">
-                  <span className="font-display font-bold text-sm">{t("الإشعارات والتنبيهات", "Notifications")}</span>
+                  <span className="font-display font-bold text-sm">{t("الإشعارات (اضغط لفتح المكان)", "Notifications (click to open)")}</span>
                   <button onClick={() => setOpenNotifs(false)} className="text-xs text-teal-100/80 hover:text-white">{t("إغلاق ✕", "Close ✕")}</button>
                 </div>
                 <div className="max-h-80 overflow-y-auto divide-y divide-ink/5 dark:divide-white/5">
                   {notifications.map((n) => (
-                    <div key={n.id} className={`p-3.5 hover:bg-sand-50 dark:hover:bg-white/5 transition ${n.type === "birthday" ? "bg-gold-500/10" : ""}`}>
+                    <button
+                      key={n.id}
+                      onClick={() => handleNotifClick(n)}
+                      className={`w-full text-right p-3.5 hover:bg-sand-50 dark:hover:bg-white/5 transition block ${
+                        n.type === "birthday" ? "bg-gold-500/10" : n.type === "excuse_reply" ? "bg-teal-900/5 dark:bg-white/5" : ""
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className={`text-[10px] font-body font-bold px-2 py-0.5 rounded-full ${
-                          n.targetTeamId === "super_admin"
-                            ? "bg-bad/15 text-bad"
-                            : n.type === "birthday"
-                              ? "bg-gold-500/30 text-teal-950 dark:text-gold-400"
-                              : "bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-sand-100"
+                          n.targetUserId
+                            ? "bg-teal-900 text-sand-50"
+                            : n.targetTeamId === "super_admin"
+                              ? "bg-bad/15 text-bad"
+                              : n.type === "birthday"
+                                ? "bg-gold-500/30 text-teal-950 dark:text-gold-400"
+                                : "bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-sand-100"
                         }`}>
-                          {n.targetTeamId === "super_admin"
-                            ? t("🛡️ طلب صلاحية", "🛡️ Access Request")
-                            : n.type === "birthday"
-                              ? t("🎂 عيد ميلاد", "🎂 Birthday")
-                              : n.targetTeamId === "all"
-                                ? t("📢 عام للجميع", "📢 All Teams")
-                                : `⚽ ${n.targetTeamName || profile?.teamName}`}
+                          {n.targetUserId
+                            ? t("📩 إشعار خاص لك", "📩 Private")
+                            : n.targetTeamId === "super_admin"
+                              ? t("🛡️ طلب صلاحية", "🛡️ Access")
+                              : n.type === "report"
+                                ? t("📑 تقرير جديد", "📑 Report")
+                                : n.type === "birthday"
+                                  ? t("🎂 عيد ميلاد", "🎂 Birthday")
+                                  : n.targetTeamId === "all"
+                                    ? t("📢 عام للجميع", "📢 All")
+                                    : `⚽ ${n.targetTeamName || profile?.teamName}`}
                         </span>
-                        <span className="text-[10px] font-body text-ink/40 dark:text-sand-100/40">
+                        <span className="text-[10px] font-body opacity-45">
                           {n.createdAt?.toDate?.().toLocaleDateString(lang === "ar" ? "ar-EG" : "en-US")}
                         </span>
                       </div>
                       <p className="font-display font-bold text-xs text-teal-950 dark:text-gold-400">{n.title}</p>
-                      <p className="font-body text-xs text-ink/75 dark:text-sand-100/75 mt-0.5 leading-5">{n.body}</p>
-                    </div>
+                      <p className="font-body text-xs opacity-75 mt-0.5 leading-5">{n.body}</p>
+                      <span className="text-[10px] font-body font-bold text-teal-800 dark:text-gold-400 mt-1 inline-block">
+                        {t("اضغط للفتح ←", "Open →")}
+                      </span>
+                    </button>
                   ))}
                   {notifications.length === 0 && (
-                    <p className="p-6 text-center text-xs font-body text-ink/40">{t("لا توجد إشعارات جديدة حالياً", "No notifications yet")}</p>
+                    <p className="p-6 text-center text-xs font-body opacity-45">{t("لا توجد إشعارات حالياً", "No notifications yet")}</p>
                   )}
                 </div>
               </div>
@@ -181,7 +211,7 @@ export default function TopBar({ title }) {
           )}
 
           {profile?.photoURL && (
-            <img src={profile.photoURL} alt={profile.name} className="w-8 h-8 rounded-full object-cover border border-gold-400 hidden sm:block" />
+            <img src={profile.photoURL} alt="" className="w-8 h-8 rounded-full object-cover border border-gold-400 hidden sm:block" />
           )}
 
           <button onClick={signOut} className="text-xs font-body text-teal-100/75 hover:text-sand-50 whitespace-nowrap">

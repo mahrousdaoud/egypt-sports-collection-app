@@ -2,15 +2,17 @@ import { useEffect, useState } from "react";
 import { collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
+import { sendAppNotification } from "../../lib/notifications";
 import { getTelLink, getWhatsAppLink } from "../../lib/constants";
 
 export default function AdminExcuses() {
-  const { isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
+  const { profile, isSuperAdmin, adminTeamIds, adminSchoolIds, excuseOfficerTeamIds } = useAuth();
   const [excuses, setExcuses] = useState([]);
   const [studentsMap, setStudentsMap] = useState({});
   const [replies, setReplies] = useState({});
 
-  // تحميل بيانات أرقام التليفون والواتساب لأعضاء الفريق للتواصل الفوري
+  const allowedTeamIds = Array.from(new Set([...adminTeamIds, ...excuseOfficerTeamIds]));
+
   useEffect(() => {
     const done = (snap) => {
       const map = {};
@@ -18,13 +20,13 @@ export default function AdminExcuses() {
       setStudentsMap(map);
     };
     if (isSuperAdmin) return onSnapshot(collection(db, "students"), done);
-    if (adminTeamIds.length > 0) {
-      return onSnapshot(query(collection(db, "students"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
+    if (allowedTeamIds.length > 0) {
+      return onSnapshot(query(collection(db, "students"), where("teamId", "in", allowedTeamIds.slice(0, 10))), done);
     }
     if (adminSchoolIds.length > 0) {
       return onSnapshot(query(collection(db, "students"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
     }
-  }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
+  }, [isSuperAdmin, allowedTeamIds.join(","), adminSchoolIds.join(",")]);
 
   useEffect(() => {
     const unsubs = [];
@@ -42,7 +44,7 @@ export default function AdminExcuses() {
         flush();
       }));
     } else {
-      adminTeamIds.forEach((teamId) => {
+      allowedTeamIds.forEach((teamId) => {
         const q = query(collection(db, "excuses"), where("teamId", "==", teamId));
         unsubs.push(onSnapshot(q, (snap) => {
           snap.docs.forEach((d) => { combined[d.id] = { id: d.id, ...d.data() }; });
@@ -59,18 +61,40 @@ export default function AdminExcuses() {
     }
 
     return () => unsubs.forEach((u) => u());
-  }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
+  }, [isSuperAdmin, allowedTeamIds.join(","), adminSchoolIds.join(",")]);
 
   const decide = async (x, status) => {
-    const adminReply = (replies[x.id] || "").trim();
+    const note = (replies[x.id] || "").trim();
+    const handlerName = profile?.name || "أدمن الاعتذارات";
+    const handlerPhone = profile?.phone || "";
+    const autoRejectMsg = `تم رفض اعتذارك عن "${x.meetingTitle}". يرجى التواصل تليفونياً مع أدمن الاعتذارات: ${handlerName}${handlerPhone ? ` (${handlerPhone})` : ""}.${note ? ` — ملاحظة: ${note}` : ""}`;
+    const autoAcceptMsg = `تم قبول اعتذارك عن "${x.meetingTitle}" (بواسطة ${handlerName}).${note ? ` — ملاحظة: ${note}` : ""}`;
+    const finalReply = note || (status === "rejected"
+      ? `يرجى التواصل تليفونياً مع أدمن الاعتذارات: ${handlerName}${handlerPhone ? ` (${handlerPhone})` : ""}`
+      : `تم قبول اعتذارك بواسطة ${handlerName}`);
+
     await updateDoc(doc(db, "excuses", x.id), {
       status,
-      ...(adminReply ? { adminReply } : {}),
+      adminReply: finalReply,
+      handledByName: handlerName,
+      handledByPhone: handlerPhone,
+    });
+
+    // إشعار خاص للمعتزر وحده بالقبول أو الرفض مع اسم ورقم أدمن الاعتذارات
+    await sendAppNotification({
+      title: status === "accepted"
+        ? `✓ تم قبول اعتذارك عن: ${x.meetingTitle}`
+        : `✕ اعتذارك يحتاج تواصل مع: ${handlerName}`,
+      body: status === "accepted" ? autoAcceptMsg : autoRejectMsg,
+      targetUserId: x.studentId,
+      type: "excuse_reply",
+      link: "/?tab=profile",
+      createdBy: handlerName,
     });
   };
 
-  if (!isSuperAdmin && adminTeamIds.length === 0 && adminSchoolIds.length === 0) {
-    return <p className="text-sm font-body text-ink/40">الاعتذارات خاصة بقواد الفرق/المدارس بس.</p>;
+  if (!isSuperAdmin && allowedTeamIds.length === 0 && adminSchoolIds.length === 0) {
+    return <p className="text-sm font-body text-ink/40">الاعتذارات خاصة بأدمن الاعتذارات وقادة الفرق والأدمن العام فقط.</p>;
   }
 
   return (
@@ -82,28 +106,27 @@ export default function AdminExcuses() {
         const waMsg = `أهلاً ${x.studentName}، بخصوص اعتذارك عن "${x.meetingTitle}" في خدمة الرياضة بمصر`;
 
         return (
-          <div key={x.id} className="bg-white rounded-xl2 shadow-sm border border-teal-900/10 p-4 space-y-3">
+          <div key={x.id} className="card p-4 space-y-3">
             <div className="flex flex-wrap justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <b className="font-body text-teal-900">{x.studentName}</b>
+                  <b className="font-body text-teal-900 dark:text-gold-400">{x.studentName}</b>
                   {st?.teamName && (
-                    <span className="text-[10px] font-body bg-sand-100 text-teal-950 px-2 py-0.5 rounded-full">
+                    <span className="text-[10px] font-body bg-sand-100 dark:bg-white/10 px-2 py-0.5 rounded-full">
                       فريق {st.teamName}
                     </span>
                   )}
                 </div>
                 <p className="text-sm font-body font-semibold mt-1">{x.meetingTitle}</p>
-                <p className="text-sm font-body text-ink/70 mt-1">سبب الاعتذار: {x.reason}</p>
+                <p className="text-sm font-body opacity-80 mt-1">سبب الاعتذار: {x.reason}</p>
               </div>
               <span className={`text-xs font-body font-bold px-2.5 py-1 rounded-full h-fit whitespace-nowrap ${
-                x.status === "new" ? "bg-gold-500/20 text-teal-950" : x.status === "accepted" ? "bg-good/15 text-good" : "bg-bad/15 text-bad"
+                x.status === "new" ? "bg-gold-500/20 text-teal-950 dark:text-gold-400" : x.status === "accepted" ? "bg-good/15 text-good" : "bg-bad/15 text-bad"
               }`}>
                 {x.status === "new" ? "جديد" : x.status === "accepted" ? "مقبول ✓" : "مرفوض"}
               </span>
             </div>
 
-            {/* أزرار التواصل الفوري مع صاحب الاعتذار */}
             {(phone || waPhone) && (
               <div className="flex flex-wrap gap-2">
                 {phone && (
@@ -120,31 +143,25 @@ export default function AdminExcuses() {
             )}
 
             {x.adminReply && (
-              <p className="text-xs font-body bg-sand-50 rounded-lg p-2.5 text-teal-950">
-                <b>رد القائد:</b> {x.adminReply}
+              <p className="text-xs font-body bg-sand-50 dark:bg-white/5 rounded-lg p-2.5">
+                <b>رد المسؤول:</b> {x.adminReply}
               </p>
             )}
 
             {x.status === "new" && (
-              <div className="space-y-2 pt-2 border-t border-ink/5">
+              <div className="space-y-2 pt-2 border-t border-ink/5 dark:border-white/10">
                 <input
                   value={replies[x.id] || ""}
                   onChange={(e) => setReplies((r) => ({ ...r, [x.id]: e.target.value }))}
-                  placeholder="رد اختياري للعضو (مثال: بالتوفيق في الامتحان، متنساش تسأل عن ملخص الجلسة)"
+                  placeholder="ملاحظة اختيارية تُرسل مع الإشعار للعضو..."
                   className="field-input text-xs py-2"
                 />
                 <div className="flex gap-2">
-                  <button
-                    onClick={() => decide(x, "accepted")}
-                    className="bg-good text-white px-4 py-2 rounded-lg text-xs font-body font-bold"
-                  >
-                    ✓ قبول الاعتذار
+                  <button onClick={() => decide(x, "accepted")} className="bg-good text-white px-4 py-2 rounded-lg text-xs font-body font-bold">
+                    ✓ قبول الاعتذار (إرسال إشعار)
                   </button>
-                  <button
-                    onClick={() => decide(x, "rejected")}
-                    className="bg-bad text-white px-4 py-2 rounded-lg text-xs font-body font-bold"
-                  >
-                    ✕ رفض الاعتذار
+                  <button onClick={() => decide(x, "rejected")} className="bg-bad text-white px-4 py-2 rounded-lg text-xs font-body font-bold">
+                    ✕ رفض (إشعار بالتواصل معي)
                   </button>
                 </div>
               </div>
@@ -152,7 +169,7 @@ export default function AdminExcuses() {
           </div>
         );
       })}
-      {excuses.length === 0 && <p className="text-sm font-body text-ink/40">لا توجد اعتذارات دلوقتي.</p>}
+      {excuses.length === 0 && <p className="text-sm font-body opacity-45">لا توجد اعتذارات دلوقتي.</p>}
     </div>
   );
 }

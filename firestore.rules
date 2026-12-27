@@ -54,23 +54,35 @@ service cloud.firestore {
         teamId in myProfile().pledgeOfficerTeamIds;
     }
 
-    function isWarehouseMember() {
+    function isExcuseOfficerOf(teamId) {
+      return signedIn() && isNotBlocked() && teamId != null &&
+        profileExists() && myProfile().excuseOfficerTeamIds != null &&
+        teamId in myProfile().excuseOfficerTeamIds;
+    }
+
+    function isWarehouseAdmin() {
       return signedIn() && isNotBlocked() && profileExists() &&
         (
+          myProfile().warehouseAdmin == true ||
           (myProfile().committees != null && 'warehouse' in myProfile().committees) ||
           (myProfile().adminTeamIds != null && myProfile().adminTeamIds.size() > 0) ||
           isSuperAdmin()
         );
     }
 
+    function isReportsAdmin() {
+      return signedIn() && isNotBlocked() && profileExists() &&
+        (myProfile().reportsAdmin == true || isSuperAdmin());
+    }
+
     match /students/{studentId} {
-      // أقصى درجات الأمان: محدش يشوف بيانات أي شخص تاني غيره، أو السوبر أدمن، أو أدمن فريقه، أو أدمن مدرسته، أو مسؤول تعهد فريقه
       allow read: if signedIn() && isNotBlocked() &&
         (request.auth.uid == studentId ||
          isSuperAdmin() ||
          isTeamAdminOf(resource.data.teamId) ||
          isSchoolAdminOf(resource.data.schoolId) ||
-         isPledgeOfficerOf(resource.data.teamId));
+         isPledgeOfficerOf(resource.data.teamId) ||
+         isExcuseOfficerOf(resource.data.teamId));
 
       allow create: if signedIn() &&
         request.auth.uid == studentId &&
@@ -106,9 +118,12 @@ service cloud.firestore {
           signedIn() && isNotBlocked() && request.auth.uid == studentId &&
           request.resource.data.isAdmin == resource.data.isAdmin &&
           request.resource.data.blocked == resource.data.blocked &&
+          request.resource.data.warehouseAdmin == resource.data.warehouseAdmin &&
+          request.resource.data.reportsAdmin == resource.data.reportsAdmin &&
           request.resource.data.adminTeamIds == resource.data.adminTeamIds &&
           request.resource.data.adminSchoolIds == resource.data.adminSchoolIds &&
           request.resource.data.pledgeOfficerTeamIds == resource.data.pledgeOfficerTeamIds &&
+          request.resource.data.excuseOfficerTeamIds == resource.data.excuseOfficerTeamIds &&
           request.resource.data.paidMonths == resource.data.paidMonths &&
           request.resource.data.email == resource.data.email &&
           request.resource.data.createdAt == resource.data.createdAt &&
@@ -123,14 +138,12 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // بيانات عامة آمنة لأعياد الميلاد فقط (الاسم والفريق والصورة والشهر واليوم بدون أي بيانات خاصة)
     match /publicBirthdays/{userId} {
       allow read: if isNotBlocked();
       allow create, update: if isNotBlocked() && (request.auth.uid == userId || isSuperAdmin());
       allow delete: if isSuperAdmin() || request.auth.uid == userId;
     }
 
-    // تهاني عيد الميلاد الخاصة (لا يراها إلا المرسل وصاحب عيد الميلاد فقط!)
     match /birthdayGreetings/{greetingId} {
       allow read: if isNotBlocked() &&
         (resource.data.toUserId == request.auth.uid || resource.data.fromUserId == request.auth.uid);
@@ -139,16 +152,21 @@ service cloud.firestore {
         (resource.data.toUserId == request.auth.uid || resource.data.fromUserId == request.auth.uid || isSuperAdmin());
     }
 
-    // القادة (يعرض للجميع، والتعديل والإضافة والحذف للسوبر أدمن فقط)
     match /leaderProfiles/{leaderId} {
       allow read: if isNotBlocked();
       allow create, update, delete: if isSuperAdmin();
     }
 
-    // المخزن (يعرض للجميع للبحث، والإدارة للسوبر أدمن وأدمن الفرق ولجنة المخزن)
+    // المخزن — الإضافة والتعديل والحذف للسوبر أدمن وأدمن المخزن وأدمن الفرق ولجنة المخزن
     match /inventory/{itemId} {
       allow read: if isNotBlocked();
-      allow create, update, delete: if isWarehouseMember();
+      allow create, update, delete: if isWarehouseAdmin();
+    }
+
+    // التقارير — العرض للجميع، والإضافة والتعديل والحذف للسوبر أدمن وأدمن التقارير فقط
+    match /reports/{reportId} {
+      allow read: if isNotBlocked();
+      allow create, update, delete: if isReportsAdmin();
     }
 
     match /teams/{teamId} {
@@ -182,16 +200,18 @@ service cloud.firestore {
       allow read: if isNotBlocked() &&
         (isSuperAdmin() || request.auth.uid == resource.data.studentId ||
          isTeamAdminOf(resource.data.teamId) || isSchoolAdminOf(resource.data.schoolId));
-      allow create, update: if isSuperAdmin() ||
+      allow create, update, delete: if isSuperAdmin() ||
         isTeamAdminOf(request.resource.data.teamId) ||
-        isSchoolAdminOf(request.resource.data.schoolId);
+        isSchoolAdminOf(request.resource.data.schoolId) ||
+        isTeamAdminOf(resource.data.teamId);
     }
 
     match /availability/{recordId} {
       allow read: if isNotBlocked() &&
         (request.auth.uid == resource.data.studentId ||
          isSuperAdmin() || isTeamAdminOf(resource.data.teamId) ||
-         isSchoolAdminOf(resource.data.schoolId));
+         isSchoolAdminOf(resource.data.schoolId) ||
+         isExcuseOfficerOf(resource.data.teamId));
       allow create, update: if isNotBlocked() &&
         (
           (request.auth.uid == request.resource.data.studentId &&
@@ -200,13 +220,35 @@ service cloud.firestore {
           isTeamAdminOf(request.resource.data.teamId) ||
           isSchoolAdminOf(request.resource.data.schoolId)
         );
+      allow delete: if isSuperAdmin() || isTeamAdminOf(resource.data.teamId);
     }
 
+    // المجموعة + الرياكت + الكومنتات + الردود
     match /teamPosts/{postId} {
       allow read: if isNotBlocked();
       allow create: if isNotBlocked() && request.resource.data.authorId == request.auth.uid;
-      allow update, delete: if isNotBlocked() &&
+      allow update: if isNotBlocked() &&
+        (
+          request.auth.uid == resource.data.authorId ||
+          isSuperAdmin() ||
+          isTeamAdminOf(resource.data.teamId) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','commentsCount'])
+        );
+      allow delete: if isNotBlocked() &&
         (request.auth.uid == resource.data.authorId || isSuperAdmin() || isTeamAdminOf(resource.data.teamId));
+
+      match /comments/{commentId} {
+        allow read: if isNotBlocked();
+        allow create: if isNotBlocked() && request.resource.data.authorId == request.auth.uid;
+        allow update: if isNotBlocked() &&
+          (
+            request.auth.uid == resource.data.authorId ||
+            isSuperAdmin() ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          );
+        allow delete: if isNotBlocked() &&
+          (request.auth.uid == resource.data.authorId || isSuperAdmin());
+      }
     }
 
     match /notifications/{notifId} {
@@ -222,16 +264,18 @@ service cloud.firestore {
         (request.auth.uid == resource.data.studentId ||
          isSuperAdmin() ||
          isTeamAdminOf(resource.data.teamId) ||
-         isSchoolAdminOf(resource.data.schoolId));
+         isSchoolAdminOf(resource.data.schoolId) ||
+         isExcuseOfficerOf(resource.data.teamId));
       allow create: if isNotBlocked() &&
         request.resource.data.studentId == request.auth.uid &&
         profileExists() &&
         request.resource.data.teamId == myProfile().teamId;
       allow update: if isNotBlocked() &&
         (
-          (isSuperAdmin() || isTeamAdminOf(resource.data.teamId) || isSchoolAdminOf(resource.data.schoolId)) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','adminReply'])
+          (isSuperAdmin() || isTeamAdminOf(resource.data.teamId) || isSchoolAdminOf(resource.data.schoolId) || isExcuseOfficerOf(resource.data.teamId)) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','adminReply','handledByName','handledByPhone'])
         );
+      allow delete: if isSuperAdmin() || isTeamAdminOf(resource.data.teamId);
     }
   }
 }

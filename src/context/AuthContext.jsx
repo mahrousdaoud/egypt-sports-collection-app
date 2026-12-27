@@ -123,6 +123,9 @@ export function AuthProvider({ children }) {
       adminTeamId: null,
       adminSchoolIds: [],
       pledgeOfficerTeamIds: [],
+      excuseOfficerTeamIds: [],
+      warehouseAdmin: false,
+      reportsAdmin: false,
       requestedAdminTeamId: isLeaderRequest ? (reqTeam?.id || effectiveTeamId) : null,
       requestedAdminTeamName: isLeaderRequest ? (reqTeam?.name || team?.name || "") : "",
       leaderApprovalStatus: isLeaderRequest ? "pending" : "none",
@@ -174,22 +177,26 @@ export function AuthProvider({ children }) {
   ]));
   const adminSchoolIds = profile?.adminSchoolIds || [];
   const pledgeOfficerTeamIds = profile?.pledgeOfficerTeamIds || [];
+  const excuseOfficerTeamIds = profile?.excuseOfficerTeamIds || [];
   const isTeamAdmin = !profile?.blocked && adminTeamIds.length > 0;
   const isSchoolAdmin = !profile?.blocked && adminSchoolIds.length > 0;
   const isPledgeOfficer = !profile?.blocked && pledgeOfficerTeamIds.length > 0;
+  const isExcuseOfficer = !profile?.blocked && excuseOfficerTeamIds.length > 0;
   const isWarehouseMember = !profile?.blocked && (
-    isSuperAdmin || isTeamAdmin || (profile?.committees || []).includes("warehouse")
+    isSuperAdmin || isTeamAdmin || !!profile?.warehouseAdmin || (profile?.committees || []).includes("warehouse")
   );
-  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer;
+  const isReportsAdmin = !profile?.blocked && (isSuperAdmin || !!profile?.reportsAdmin);
+  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer || isExcuseOfficer || !!profile?.warehouseAdmin || !!profile?.reportsAdmin;
   const isPendingLeader = !isTeamAdmin && !isSuperAdmin && profile?.leaderApprovalStatus === "pending";
   const isBlocked = !!profile?.blocked && !isAdminEmail(user?.email);
 
   const value = {
     user, profile, loading,
     teams, mergedTeams, schools, mergedSchools,
-    isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer, isWarehouseMember,
+    isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer, isExcuseOfficer,
+    isWarehouseMember, isReportsAdmin,
     isAnyAdmin, isPendingLeader, isBlocked,
-    adminTeamIds, adminSchoolIds, pledgeOfficerTeamIds,
+    adminTeamIds, adminSchoolIds, pledgeOfficerTeamIds, excuseOfficerTeamIds,
     adminTeamId: adminTeamIds[0] || null,
     signInWithGoogle, signOut, completeRegistration, updateProfileData, refreshProfile,
   };

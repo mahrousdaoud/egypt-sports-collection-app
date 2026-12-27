@@ -9,6 +9,7 @@ import AdminDashboard from "./pages/AdminDashboard";
 import Regulations from "./pages/Regulations";
 import Leaders from "./pages/Leaders";
 import Warehouse from "./pages/Warehouse";
+import Reports from "./pages/Reports";
 
 function BlockedScreen() {
   const { signOut } = useAuth();
@@ -56,6 +57,7 @@ function Gate() {
       <Route path="/regulations" element={<Regulations />} />
       <Route path="/leaders" element={<Leaders />} />
       <Route path="/warehouse" element={<Warehouse />} />
+      <Route path="/reports" element={<Reports />} />
       <Route path="/" element={<StudentDashboard />} />
       <Route path="/admin" element={isAnyAdmin ? <AdminDashboard /> : <Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />

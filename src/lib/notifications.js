@@ -2,28 +2,34 @@ import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { db } from "./firebase";
 
 /**
- * إرسال إشعار ذكي:
- * - إذا كان targetTeamId = null أو "all" -> يصل لجميع أعضاء خدمة الرياضة بمصر
- * - إذا كان targetTeamId = "معرف الفريق" -> يصل لأعضاء وقادة هذا الفريق فقط
+ * إرسال إشعار ذكي مع رابط مباشر (Deep Link) لفتح مكان الإشعار عند الضغط عليه:
+ * - targetTeamId = "all" -> يصل لجميع أعضاء التطبيق
+ * - targetTeamId = "super_admin" -> يصل للأدمن العام فقط
+ * - targetTeamId = "<teamId>" -> يصل لأعضاء وقادة هذا الفريق فقط
+ * - targetUserId = "<uid>" -> إشعار خاص لشخص معين فقط (مثل قبول أو رفض اعتذاره)
  */
 export async function sendAppNotification({
   title,
   body,
   targetTeamId = "all",
   targetTeamName = "كل الفرق",
+  targetUserId = null,
+  targetRole = null,
   type = "general",
   createdBy = "النظام",
-  link = "/"
+  link = "/",
 }) {
   try {
     await addDoc(collection(db, "notifications"), {
       title,
       body,
-      targetTeamId: targetTeamId || "all",
-      targetTeamName: targetTeamId && targetTeamId !== "all" ? targetTeamName : "كل الفرق",
+      targetTeamId: targetUserId ? "user" : (targetTeamId || "all"),
+      targetTeamName: targetUserId ? "إشعار خاص" : (targetTeamId && targetTeamId !== "all" ? targetTeamName : "كل الفرق"),
+      targetUserId: targetUserId || null,
+      targetRole: targetRole || null,
       type,
       createdBy,
-      link,
+      link: link || "/",
       readBy: [],
       createdAt: serverTimestamp(),
     });

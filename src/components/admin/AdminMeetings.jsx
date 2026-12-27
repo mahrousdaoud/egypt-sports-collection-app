@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { collection, addDoc, deleteDoc, doc, onSnapshot, orderBy, query, Timestamp } from "firebase/firestore";
+import { collection, addDoc, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, Timestamp, where } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
@@ -72,7 +72,7 @@ export default function AdminMeetings({ type = "meeting" }) {
         date: Timestamp.fromDate(new Date(date)),
       });
 
-      // إرسال إشعار ذكي: لو عام لكل الفرق يروح للكل، ولو لفريق محدد يروح لأعضاء الفريق ده بس
+      // إرسال إشعار ذكي مع رابط مباشر لفتح اللقاء/الحدث عند الضغط عليه
       const formattedDate = new Date(date).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" });
       await sendAppNotification({
         title: `${labelType} جديد: ${title}`,
@@ -80,6 +80,7 @@ export default function AdminMeetings({ type = "meeting" }) {
         targetTeamId: effectiveTeamId || "all",
         targetTeamName: team?.name || "كل الفرق",
         type,
+        link: "/?tab=meetings",
         createdBy: profile?.name || "قائد",
       });
 
@@ -169,7 +170,29 @@ export default function AdminMeetings({ type = "meeting" }) {
                   </a>
                 )}
               </div>
-              <button onClick={() => confirm("حذف؟") && deleteDoc(doc(db, "meetings", m.id))} className="text-bad text-xs font-body">حذف</button>
+              <button
+                onClick={async () => {
+                  if (!confirm("حذف؟ سيتم حذف جميع الاعتذارات وتأكيدات الحضور وسجل الحضور الخاص به تلقائياً.")) return;
+                  try {
+                    const [exSnap, avSnap, attSnap] = await Promise.all([
+                      getDocs(query(collection(db, "excuses"), where("meetingId", "==", m.id))),
+                      getDocs(query(collection(db, "availability"), where("eventId", "==", m.id))),
+                      getDocs(query(collection(db, "attendanceRecords"), where("meetingId", "==", m.id))),
+                    ]);
+                    await Promise.all([
+                      ...exSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+                      ...avSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+                      ...attSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+                      deleteDoc(doc(db, "meetings", m.id)),
+                    ]);
+                  } catch (err) {
+                    alert("حصل خطأ أثناء الحذف: " + err.message);
+                  }
+                }}
+                className="text-bad text-xs font-body font-bold shrink-0"
+              >
+                حذف
+              </button>
             </li>
           ))}
           {!visible.length && <p className="text-sm text-ink/40 font-body">لا يوجد {type === "event" ? "أحداث" : "لقاءات"}.</p>}

@@ -80,6 +80,15 @@ export default function AdminSettings() {
     }
   };
 
+  const toggleBooleanRole = async (s, field) => {
+    setBusy(`${field}_${s.id}`);
+    try {
+      await updateDoc(doc(db, "students", s.id), { [field]: !s[field] });
+    } finally {
+      setBusy("");
+    }
+  };
+
   const toggleBlocked = async (s) => {
     if (isAdminEmail(s.email)) return;
     const next = !s.blocked;
@@ -277,6 +286,47 @@ export default function AdminSettings() {
                       );
                     })}
                   </div>
+                </div>
+
+                {/* أدمن الاعتذارات لكل فريق */}
+                <div className="text-xs font-body space-y-1">
+                  <span className="font-bold text-ink/65 dark:text-sand-100/65">{t("أدمن الاعتذارات لكل فريق (قبول/رفض اعتذارات فريقه):", "Excuse Admin per Team:")}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {mergedTeams.map((tm) => {
+                      const active = (s.excuseOfficerTeamIds || []).includes(tm.id);
+                      return (
+                        <button
+                          key={tm.id}
+                          onClick={() => toggleRoleInList(s, "excuseOfficerTeamIds", tm, ensureTeamDoc, "teams")}
+                          className={`px-2.5 py-1 rounded-lg font-bold border ${active ? "bg-teal-800 text-gold-400 border-teal-800" : "bg-white dark:bg-[#1E1417] text-ink/60 dark:text-sand-100/60 border-ink/10 dark:border-white/10"}`}
+                        >
+                          {active ? `📩 ${tm.name}` : `+ ${tm.name}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* أدمن المخزن وأدمن التقارير */}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    disabled={busy === `warehouseAdmin_${s.id}`}
+                    onClick={() => toggleBooleanRole(s, "warehouseAdmin")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-body font-bold border ${
+                      s.warehouseAdmin ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-white dark:bg-[#1E1417] border-ink/15 dark:border-white/15"
+                    }`}
+                  >
+                    {s.warehouseAdmin ? t("📦 أدمن المخزن ✓", "📦 Warehouse Admin ✓") : t("+ أدمن المخزن", "+ Warehouse Admin")}
+                  </button>
+                  <button
+                    disabled={busy === `reportsAdmin_${s.id}`}
+                    onClick={() => toggleBooleanRole(s, "reportsAdmin")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-body font-bold border ${
+                      s.reportsAdmin ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-white dark:bg-[#1E1417] border-ink/15 dark:border-white/15"
+                    }`}
+                  >
+                    {s.reportsAdmin ? t("📑 أدمن التقارير ✓", "📑 Reports Admin ✓") : t("+ أدمن التقارير", "+ Reports Admin")}
+                  </button>
                 </div>
 
                 {/* أدمن المدرسة */}
