@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
@@ -131,7 +131,7 @@ export default function Devotionals({ embedded = false }) {
 
       {!canPost && (
         <p className="text-xs font-body opacity-60 bg-sand-50 dark:bg-white/5 border border-ink/5 dark:border-white/10 rounded-xl px-4 py-2.5">
-          {t("📖 هذا القسم للقراءة والتفاعل فقط — النشر متاح للمصرح لهم من الإدارة العامة.", "📖 Read & react only — posting is restricted to authorized writers.")}
+          {t("📖 هذا القسم للقراءة والتعليق والتفاعل — نشر التأملات متاح للمصرح لهم من الإدارة العامة.", "📖 Everyone can read, comment, and react — publishing reflections is restricted to authorized writers.")}
         </p>
       )}
 
@@ -213,6 +213,16 @@ export default function Devotionals({ embedded = false }) {
                     onToggle={(em) => toggleReaction(it, em)}
                   />
                 </div>
+
+                {/* التعليقات والردود والرياكت متاحة لجميع الأعضاء تحت كل تأمل */}
+                <DevotionalComments
+                  devotional={it}
+                  user={user}
+                  profile={profile}
+                  canModerate={canPost}
+                  t={t}
+                  lang={lang}
+                />
               </article>
             );
           })}
@@ -265,6 +275,178 @@ export default function Devotionals({ embedded = false }) {
     <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-12">
       <TopBar title={t("التأمل — خدمة الرياضة بمصر", "Reflections — Egypt Sports Coalition")} />
       <main className="max-w-4xl mx-auto px-4 py-6">{content}</main>
+    </div>
+  );
+}
+
+function DevotionalComments({ devotional, user, profile, canModerate, t, lang }) {
+  const [comments, setComments] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [replyTo, setReplyTo] = useState(null);
+
+  useEffect(() => {
+    const q = query(collection(db, "devotionals", devotional.id, "comments"), orderBy("createdAt", "asc"));
+    return onSnapshot(q, (snap) => setComments(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+  }, [devotional.id]);
+
+  const sendComment = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || !user) return;
+    const isReply = !!replyTo;
+    await addDoc(collection(db, "devotionals", devotional.id, "comments"), {
+      authorId: user.uid,
+      authorName: profile?.name || user.displayName || "عضو",
+      authorPhoto: profile?.photoURL || "",
+      authorTeam: profile?.teamName || "",
+      text: text.trim(),
+      parentId: replyTo ? (replyTo.parentId || replyTo.id) : null,
+      replyToName: replyTo ? replyTo.authorName : "",
+      reactions: {},
+      reactionNames: {},
+      createdAt: Timestamp.now(),
+    });
+    if (devotional.authorId && devotional.authorId !== user.uid) {
+      await sendAppNotification({
+        title: isReply ? `↩️ رد على تعليق في تأمل: ${devotional.title}` : `💬 تعليق جديد على تأمل: ${devotional.title}`,
+        body: `${profile?.name || "عضو"}: ${text.trim().slice(0, 90)}`,
+        targetUserId: devotional.authorId,
+        type: "devotional",
+        link: "/devotionals",
+        createdBy: profile?.name || "",
+      });
+    }
+    setText("");
+    setReplyTo(null);
+    setOpen(true);
+  };
+
+  const toggleCommentReaction = async (c, emoji) => {
+    if (!user) return;
+    const reactions = { ...(c.reactions || {}) };
+    const reactionNames = { ...(c.reactionNames || {}) };
+    const set = new Set(reactions[emoji] || []);
+    if (set.has(user.uid)) set.delete(user.uid);
+    else set.add(user.uid);
+    reactions[emoji] = Array.from(set);
+    reactionNames[user.uid] = {
+      name: profile?.name || user.displayName || "عضو",
+      photoURL: profile?.photoURL || "",
+      teamName: profile?.teamName || "",
+    };
+    await updateDoc(doc(db, "devotionals", devotional.id, "comments", c.id), { reactions, reactionNames }).catch(() => {});
+  };
+
+  const deleteComment = async (c) => {
+    await deleteDoc(doc(db, "devotionals", devotional.id, "comments", c.id));
+  };
+
+  const roots = comments.filter((c) => !c.parentId);
+  const repliesOf = (id) => comments.filter((c) => c.parentId === id);
+
+  return (
+    <div className="bg-sand-50 dark:bg-white/5 rounded-xl p-3 space-y-2.5">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="text-xs font-body font-bold text-teal-900 dark:text-gold-400">
+        💬 {open ? t("إخفاء التعليقات", "Hide comments") : t(`التعليقات (${comments.length})`, `Comments (${comments.length})`)}
+      </button>
+
+      {open && (
+        <div className="space-y-2.5">
+          {roots.map((c) => (
+            <div key={c.id} className="space-y-1.5">
+              <DevotionalCommentItem
+                c={c}
+                user={user}
+                canModerate={canModerate}
+                onReact={toggleCommentReaction}
+                onReply={() => setReplyTo(c)}
+                onDelete={() => deleteComment(c)}
+                t={t}
+                lang={lang}
+              />
+              <div className="mr-6 ml-2 space-y-1.5 border-r-2 border-gold-500/30 pr-3">
+                {repliesOf(c.id).map((r) => (
+                  <DevotionalCommentItem
+                    key={r.id}
+                    c={r}
+                    user={user}
+                    canModerate={canModerate}
+                    onReact={toggleCommentReaction}
+                    onReply={() => setReplyTo(c)}
+                    onDelete={() => deleteComment(r)}
+                    t={t}
+                    lang={lang}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {replyTo && (
+        <div className="flex items-center justify-between text-[11px] bg-gold-500/15 px-2.5 py-1 rounded-lg">
+          <span>↩️ {t(`رد على ${replyTo.authorName}`, `Replying to ${replyTo.authorName}`)}</span>
+          <button type="button" onClick={() => setReplyTo(null)} className="text-bad font-bold">✕</button>
+        </div>
+      )}
+
+      <form onSubmit={sendComment} className="flex gap-2">
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={replyTo ? t("اكتب ردك...", "Write a reply...") : t("اكتب تعليقك أو تأملك هنا...", "Write a comment...")}
+          className="field-input text-xs py-1.5 flex-1"
+        />
+        <button className="bg-teal-900 text-sand-50 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap">
+          {t("إرسال", "Send")}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function DevotionalCommentItem({ c, user, canModerate, onReact, onReply, onDelete, t, lang }) {
+  const canDel = c.authorId === user?.uid || canModerate;
+  return (
+    <div className="bg-white dark:bg-[#1E1417] rounded-xl p-2.5 text-xs space-y-1.5 border border-ink/5 dark:border-white/10">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {c.authorPhoto ? (
+            <img src={c.authorPhoto} alt="" className="w-6 h-6 rounded-full object-cover border border-gold-500 shrink-0" />
+          ) : (
+            <div className="w-6 h-6 rounded-full bg-teal-900/10 text-teal-900 dark:text-gold-400 flex items-center justify-center font-bold text-[10px] shrink-0">
+              {c.authorName?.[0] || "؟"}
+            </div>
+          )}
+          <div className="truncate">
+            <span className="font-bold text-teal-950 dark:text-gold-400">
+              {c.authorName}
+              {c.replyToName && <span className="opacity-55 font-normal"> ↩ {c.replyToName}</span>}
+            </span>
+            {c.authorTeam && <span className="opacity-50 text-[10px] mr-1"> · {c.authorTeam}</span>}
+          </div>
+        </div>
+        {canDel && (
+          <button type="button" onClick={onDelete} className="text-bad text-[10px] font-bold shrink-0">
+            {t("حذف", "Del")}
+          </button>
+        )}
+      </div>
+      <p className="leading-5 whitespace-pre-wrap">{c.text}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <ReactionBar
+          reactions={c.reactions}
+          reactionNames={c.reactionNames}
+          emojis={["❤️", "🙏", "👍"]}
+          currentUserId={user?.uid}
+          onToggle={(em) => onReact(c, em)}
+          compact
+        />
+        <button type="button" onClick={onReply} className="text-[11px] font-bold text-teal-900 dark:text-gold-400 hover:underline px-1">
+          ↩ {t("رد", "Reply")}
+        </button>
+      </div>
     </div>
   );
 }

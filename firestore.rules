@@ -190,6 +190,19 @@ service cloud.firestore {
       allow create, delete: if isDevotionalAdmin();
       allow update: if isDevotionalAdmin() ||
         (isNotBlocked() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames']));
+
+      match /comments/{commentId} {
+        allow read: if isNotBlocked();
+        allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
+        allow update: if isNotBlocked() &&
+          (
+            request.auth.uid == resource.data.get('authorId', '') ||
+            isDevotionalAdmin() ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames'])
+          );
+        allow delete: if isNotBlocked() &&
+          (request.auth.uid == resource.data.get('authorId', '') || isDevotionalAdmin());
+      }
     }
 
     match /teams/{teamId} {
