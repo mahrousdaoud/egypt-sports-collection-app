@@ -842,7 +842,17 @@ function MeetingList({ items, availability, onAvailability, onExcuse, event = fa
                 <p className="font-semibold text-sm">{m.title}</p>
                 <p className="text-xs opacity-60">📍 {m.location || "—"}</p>
                 {m.notes && <p className="text-xs opacity-60">{m.notes}</p>}
-                {m.attachmentURL && <a href={m.attachmentURL} target="_blank" rel="noreferrer" className="text-xs text-teal-800 dark:text-gold-400 underline block mt-1">📎 {m.attachmentName || t("الملف المرفق", "Attachment")}</a>}
+                {m.attachmentURL && (
+                  <a
+                    href={m.attachmentURL}
+                    download={m.attachmentURL.startsWith("data:") ? (m.attachmentName || "attachment") : undefined}
+                    target={m.attachmentURL.startsWith("data:") ? undefined : "_blank"}
+                    rel={m.attachmentURL.startsWith("data:") ? undefined : "noreferrer"}
+                    className="text-xs text-teal-800 dark:text-gold-400 underline block mt-1"
+                  >
+                    📎 {m.attachmentName || t("الملف المرفق", "Attachment")}
+                  </a>
+                )}
               </div>
               <span className="text-xs text-teal-800 dark:text-gold-400 whitespace-nowrap font-semibold">
                 {m.date?.toDate?.().toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { dateStyle: "short", timeStyle: "short" })}

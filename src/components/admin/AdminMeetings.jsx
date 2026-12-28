@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { collection, addDoc, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, Timestamp, where } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "../../lib/firebase";
+import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { sendAppNotification } from "../../lib/notifications";
+import { smartUploadFile } from "../../lib/fileUtils";
 
 export default function AdminMeetings({ type = "meeting" }) {
   const { profile, isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
@@ -51,10 +51,9 @@ export default function AdminMeetings({ type = "meeting" }) {
       let attachmentName = "";
       if (file) {
         const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const storageRef = ref(storage, `meetingAttachments/${Date.now()}_${safe}`);
-        await uploadBytes(storageRef, file);
-        attachmentURL = await getDownloadURL(storageRef);
-        attachmentName = file.name;
+        const uploaded = await smartUploadFile(file, `meetingAttachments/${Date.now()}_${safe}`);
+        attachmentURL = uploaded.url;
+        attachmentName = uploaded.fileName;
       }
 
       const labelType = type === "event" ? "حدث" : "لقاء";
@@ -165,7 +164,13 @@ export default function AdminMeetings({ type = "meeting" }) {
                 <p className="font-body font-semibold">{m.title}</p>
                 <p className="text-xs text-ink/50 font-body">{m.date?.toDate?.().toLocaleString("ar-EG")} · {m.location || "المكان غير محدد"} · {m.teamName || "كل الفرق"}</p>
                 {m.attachmentURL && (
-                  <a href={m.attachmentURL} target="_blank" rel="noreferrer" className="text-xs text-teal-800 font-body underline">
+                  <a
+                    href={m.attachmentURL}
+                    download={m.attachmentURL.startsWith("data:") ? (m.attachmentName || "attachment") : undefined}
+                    target={m.attachmentURL.startsWith("data:") ? undefined : "_blank"}
+                    rel={m.attachmentURL.startsWith("data:") ? undefined : "noreferrer"}
+                    className="text-xs text-teal-800 dark:text-gold-400 font-body underline"
+                  >
                     📎 {m.attachmentName || "الملف المرفق"}
                   </a>
                 )}

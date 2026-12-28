@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, Timestamp, updateDoc } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "../lib/firebase";
+import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { sendAppNotification } from "../lib/notifications";
+import { smartUploadFile } from "../lib/fileUtils";
 
 const EMOJIS = ["❤️", "👍", "🙏", "🔥"];
 
@@ -42,11 +42,13 @@ export default function CommunityGroup() {
 
       if (postFile) {
         const safe = postFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        isImage = (postFile.type || "").startsWith("image/");
-        const storageRef = ref(storage, `teamPosts/${isGlobal ? "all" : postScope}/${user.uid}/${Date.now()}_${safe}`);
-        await uploadBytes(storageRef, postFile);
-        attachmentUrl = await getDownloadURL(storageRef);
-        attachmentName = postFile.name;
+        const uploaded = await smartUploadFile(
+          postFile,
+          `teamPosts/${isGlobal ? "all" : postScope}/${user.uid}/${Date.now()}_${safe}`
+        );
+        attachmentUrl = uploaded.url;
+        attachmentName = uploaded.fileName;
+        isImage = uploaded.isImage;
       }
 
       await addDoc(collection(db, "teamPosts"), {
@@ -215,7 +217,13 @@ export default function CommunityGroup() {
               {p.text && <p className="font-body whitespace-pre-wrap leading-7 text-sm">{p.text}</p>}
               {p.imageUrl && <img src={p.imageUrl} alt="" className="max-h-80 w-full object-contain rounded-xl bg-sand-50 dark:bg-white/5" />}
               {p.fileUrl && (
-                <a href={p.fileUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 bg-sand-50 dark:bg-white/10 border border-ink/10 dark:border-white/15 px-3 py-2 rounded-xl text-xs font-bold text-teal-900 dark:text-gold-400">
+                <a
+                  href={p.fileUrl}
+                  download={p.fileUrl.startsWith("data:") ? (p.fileName || "file") : undefined}
+                  target={p.fileUrl.startsWith("data:") ? undefined : "_blank"}
+                  rel={p.fileUrl.startsWith("data:") ? undefined : "noreferrer"}
+                  className="inline-flex items-center gap-2 bg-sand-50 dark:bg-white/10 border border-ink/10 dark:border-white/15 px-3 py-2 rounded-xl text-xs font-bold text-teal-900 dark:text-gold-400"
+                >
                   📄 {p.fileName || t("تحميل الملف المرفق", "Download file")}
                 </a>
               )}
