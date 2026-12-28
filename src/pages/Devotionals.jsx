@@ -7,6 +7,7 @@ import TopBar from "../components/TopBar";
 import { sendAppNotification } from "../lib/notifications";
 import { formatArabicDate } from "../lib/constants";
 import { smartUploadFile } from "../lib/fileUtils";
+import ReactionBar from "../components/ReactionBar";
 
 const REACTIONS = ["🙏", "❤️", "✨", "👍"];
 
@@ -82,11 +83,17 @@ export default function Devotionals({ embedded = false }) {
   const toggleReaction = async (item, em) => {
     if (!user) return;
     const reactions = { ...(item.reactions || {}) };
+    const reactionNames = { ...(item.reactionNames || {}) };
     const set = new Set(reactions[em] || []);
     if (set.has(user.uid)) set.delete(user.uid);
     else set.add(user.uid);
     reactions[em] = Array.from(set);
-    await updateDoc(doc(db, "devotionals", item.id), { reactions }).catch(() => {});
+    reactionNames[user.uid] = {
+      name: profile?.name || user.displayName || "عضو",
+      photoURL: profile?.photoURL || "",
+      teamName: profile?.teamName || "",
+    };
+    await updateDoc(doc(db, "devotionals", item.id), { reactions, reactionNames }).catch(() => {});
   };
 
   const remove = async (item) => {
@@ -197,25 +204,14 @@ export default function Devotionals({ embedded = false }) {
                   </a>
                 )}
 
-                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-ink/5 dark:border-white/10">
-                  {REACTIONS.map((em) => {
-                    const arr = it.reactions?.[em] || [];
-                    const active = arr.includes(user?.uid);
-                    return (
-                      <button
-                        key={em}
-                        type="button"
-                        onClick={() => toggleReaction(it, em)}
-                        className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
-                          active
-                            ? "bg-gold-500/25 border-gold-500 text-teal-950 dark:text-gold-400"
-                            : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10 opacity-80 hover:opacity-100"
-                        }`}
-                      >
-                        {em} {arr.length > 0 ? arr.length : ""}
-                      </button>
-                    );
-                  })}
+                <div className="pt-2 border-t border-ink/5 dark:border-white/10">
+                  <ReactionBar
+                    reactions={it.reactions}
+                    reactionNames={it.reactionNames}
+                    emojis={REACTIONS}
+                    currentUserId={user?.uid}
+                    onToggle={(em) => toggleReaction(it, em)}
+                  />
                 </div>
               </article>
             );

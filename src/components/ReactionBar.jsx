@@ -1,0 +1,145 @@
+import { useMemo, useState } from "react";
+import { useSettings } from "../context/AppSettingsContext";
+
+/**
+ * شريط التفاعلات (Reactions) القابل لإعادة الاستخدام:
+ * - يعرض الإيموجي وعدد المتفاعلين.
+ * - عند الضغط على "عرض المتفاعلين" (أو رقم العدد) يظهر لكل الناس نافذة بأسماء وصور كل من عمل رياكت (مُصنّفين حسب نوع الرياكت).
+ * - آمن 100%: لا يكشف أي بيانات خاصة (الاسم والصورة والفريق فقط).
+ */
+export default function ReactionBar({
+  reactions = {},
+  reactionNames = {},
+  emojis = ["❤️", "👍", "🙏", "🔥"],
+  currentUserId,
+  onToggle,
+  compact = false,
+}) {
+  const { t } = useSettings();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [activeEmoji, setActiveEmoji] = useState("all");
+
+  const entries = useMemo(() => {
+    const list = [];
+    emojis.forEach((em) => {
+      const uids = Array.isArray(reactions?.[em]) ? reactions[em] : [];
+      uids.forEach((uid) => {
+        const meta = reactionNames?.[uid];
+        const info = typeof meta === "string"
+          ? { name: meta, photoURL: "", teamName: "" }
+          : {
+              name: meta?.name || t("عضو في الخدمة", "Member"),
+              photoURL: meta?.photoURL || "",
+              teamName: meta?.teamName || "",
+            };
+        list.push({ uid, emoji: em, ...info });
+      });
+    });
+    return list;
+  }, [reactions, reactionNames, emojis, t]);
+
+  const totalCount = entries.length;
+  const uniqueUsersCount = new Set(entries.map((e) => e.uid)).size;
+  const filteredEntries = activeEmoji === "all" ? entries : entries.filter((e) => e.emoji === activeEmoji);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {emojis.map((em) => {
+          const arr = Array.isArray(reactions?.[em]) ? reactions[em] : [];
+          const active = currentUserId ? arr.includes(currentUserId) : false;
+          return (
+            <button
+              key={em}
+              type="button"
+              onClick={() => onToggle(em)}
+              className={`${compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"} rounded-full font-bold border transition ${
+                active
+                  ? "bg-gold-500/25 border-gold-500 text-teal-950 dark:text-gold-400"
+                  : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10 opacity-85 hover:opacity-100"
+              }`}
+            >
+              {em} {arr.length > 0 ? arr.length : ""}
+            </button>
+          );
+        })}
+
+        {totalCount > 0 && (
+          <button
+            type="button"
+            onClick={() => { setActiveEmoji("all"); setModalOpen(true); }}
+            className={`${compact ? "text-[10px] px-2 py-0.5" : "text-[11px] px-2.5 py-1"} rounded-full bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-gold-400 font-body font-bold hover:opacity-80 transition`}
+          >
+            👥 {t(`${uniqueUsersCount} متفاعل`, `${uniqueUsersCount} reacted`)}
+          </button>
+        )}
+      </div>
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setModalOpen(false)}>
+          <div className="card max-w-sm w-full p-5 space-y-4 max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-ink/10 dark:border-white/10 pb-2.5">
+              <h3 className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+                {t(`الناس اللي عملوا رياكت (${uniqueUsersCount})`, `Who Reacted (${uniqueUsersCount})`)}
+              </h3>
+              <button type="button" onClick={() => setModalOpen(false)} className="text-sm opacity-70 hover:opacity-100">✕</button>
+            </div>
+
+            {/* فلتر حسب نوع الرياكت */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveEmoji("all")}
+                className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                  activeEmoji === "all" ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"
+                }`}
+              >
+                {t("الكل", "All")} ({totalCount})
+              </button>
+              {emojis.map((em) => {
+                const count = (Array.isArray(reactions?.[em]) ? reactions[em] : []).length;
+                if (count === 0) return null;
+                return (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => setActiveEmoji(em)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                      activeEmoji === em ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"
+                    }`}
+                  >
+                    {em} {count}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* قائمة الأسماء والصور */}
+            <ul className="divide-y divide-ink/5 dark:divide-white/10 overflow-y-auto flex-1 pr-1">
+              {filteredEntries.map((item, idx) => (
+                <li key={`${item.uid}_${item.emoji}_${idx}`} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {item.photoURL ? (
+                      <img src={item.photoURL} alt="" className="w-9 h-9 rounded-full object-cover border border-gold-500 shrink-0" />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-teal-900/10 text-teal-900 dark:text-gold-400 flex items-center justify-center font-bold text-xs shrink-0">
+                        {item.name?.[0] || "؟"}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-body font-bold text-xs truncate">{item.name}</p>
+                      {item.teamName && (
+                        <p className="font-body text-[10px] opacity-55 truncate">{t("فريق", "Team")} {item.teamName}</p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-lg shrink-0">{item.emoji}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

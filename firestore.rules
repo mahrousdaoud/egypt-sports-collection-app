@@ -183,7 +183,7 @@ service cloud.firestore {
       allow read: if isNotBlocked();
       allow create, delete: if isDevotionalAdmin();
       allow update: if isDevotionalAdmin() ||
-        (isNotBlocked() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']));
+        (isNotBlocked() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames']));
     }
 
     match /teams/{teamId} {
@@ -250,7 +250,7 @@ service cloud.firestore {
           request.auth.uid == resource.data.get('authorId', '') ||
           isSuperAdmin() ||
           isTeamAdminOf(resource.data.get('teamId', null)) ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','commentsCount'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames','commentsCount'])
         );
       allow delete: if isNotBlocked() &&
         (request.auth.uid == resource.data.get('authorId', '') || isSuperAdmin() || isTeamAdminOf(resource.data.get('teamId', null)));
@@ -262,7 +262,7 @@ service cloud.firestore {
           (
             request.auth.uid == resource.data.get('authorId', '') ||
             isSuperAdmin() ||
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames'])
           );
         allow delete: if isNotBlocked() &&
           (request.auth.uid == resource.data.get('authorId', '') || isSuperAdmin());

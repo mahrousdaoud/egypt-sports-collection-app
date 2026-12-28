@@ -5,6 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { sendAppNotification } from "../lib/notifications";
 import { smartUploadFile } from "../lib/fileUtils";
+import ReactionBar from "./ReactionBar";
 
 const EMOJIS = ["❤️", "👍", "🙏", "🔥"];
 
@@ -91,11 +92,17 @@ export default function CommunityGroup() {
   const togglePostReaction = async (post, emoji) => {
     if (!user) return;
     const reactions = { ...(post.reactions || {}) };
+    const reactionNames = { ...(post.reactionNames || {}) };
     const list = new Set(reactions[emoji] || []);
     if (list.has(user.uid)) list.delete(user.uid);
     else list.add(user.uid);
     reactions[emoji] = Array.from(list);
-    await updateDoc(doc(db, "teamPosts", post.id), { reactions }).catch(() => {});
+    reactionNames[user.uid] = {
+      name: profile?.name || user.displayName || "عضو",
+      photoURL: profile?.photoURL || "",
+      teamName: profile?.teamName || "",
+    };
+    await updateDoc(doc(db, "teamPosts", post.id), { reactions, reactionNames }).catch(() => {});
   };
 
   const deletePost = async (post) => {
@@ -228,24 +235,15 @@ export default function CommunityGroup() {
                 </a>
               )}
 
-              {/* شريط الرياكت على المنشور */}
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {EMOJIS.map((em) => {
-                  const arr = p.reactions?.[em] || [];
-                  const active = arr.includes(user?.uid);
-                  return (
-                    <button
-                      key={em}
-                      type="button"
-                      onClick={() => togglePostReaction(p, em)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold border transition ${
-                        active ? "bg-gold-500/25 border-gold-500 text-teal-950 dark:text-gold-400" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10 opacity-80 hover:opacity-100"
-                      }`}
-                    >
-                      {em} {arr.length > 0 ? arr.length : ""}
-                    </button>
-                  );
-                })}
+              {/* شريط الرياكت على المنشور + قائمة أسماء المتفاعلين للجميع */}
+              <div className="pt-1">
+                <ReactionBar
+                  reactions={p.reactions}
+                  reactionNames={p.reactionNames}
+                  emojis={EMOJIS}
+                  currentUserId={user?.uid}
+                  onToggle={(em) => togglePostReaction(p, em)}
+                />
               </div>
 
               {/* الكومنتات والردود والرياكت */}
@@ -301,11 +299,17 @@ function PostComments({ post, user, profile, isSuperAdmin, t, lang }) {
 
   const toggleCommentReaction = async (c, emoji) => {
     const reactions = { ...(c.reactions || {}) };
+    const reactionNames = { ...(c.reactionNames || {}) };
     const set = new Set(reactions[emoji] || []);
     if (set.has(user?.uid)) set.delete(user.uid);
     else set.add(user.uid);
     reactions[emoji] = Array.from(set);
-    await updateDoc(doc(db, "teamPosts", post.id, "comments", c.id), { reactions }).catch(() => {});
+    reactionNames[user.uid] = {
+      name: profile?.name || user.displayName || "عضو",
+      photoURL: profile?.photoURL || "",
+      teamName: profile?.teamName || "",
+    };
+    await updateDoc(doc(db, "teamPosts", post.id, "comments", c.id), { reactions, reactionNames }).catch(() => {});
   };
 
   const deleteComment = async (c) => {
@@ -389,21 +393,15 @@ function CommentItem({ c, user, isSuperAdmin, onReact, onReply, onDelete, t }) {
         {canDel && <button type="button" onClick={onDelete} className="text-bad text-[10px] font-bold">{t("حذف", "Del")}</button>}
       </div>
       <p className="leading-5">{c.text}</p>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {["❤️", "👍"].map((em) => {
-          const arr = c.reactions?.[em] || [];
-          const active = arr.includes(user?.uid);
-          return (
-            <button
-              key={em}
-              type="button"
-              onClick={() => onReact(c, em)}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${active ? "bg-gold-500/25 border-gold-500" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}
-            >
-              {em} {arr.length > 0 ? arr.length : ""}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center gap-2">
+        <ReactionBar
+          reactions={c.reactions}
+          reactionNames={c.reactionNames}
+          emojis={["❤️", "👍"]}
+          currentUserId={user?.uid}
+          onToggle={(em) => onReact(c, em)}
+          compact
+        />
         <button type="button" onClick={onReply} className="text-[11px] font-bold text-teal-900 dark:text-gold-400 hover:underline px-1.5">
           ↩ {t("رد", "Reply")}
         </button>
