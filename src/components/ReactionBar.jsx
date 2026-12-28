@@ -1,10 +1,43 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { collection, onSnapshot } from "firebase/firestore";
+import { db } from "../lib/firebase";
 import { useSettings } from "../context/AppSettingsContext";
+
+// اشتراك واحد مشترك لكل شرائط التفاعلات لجلب الاسم والصورة والفريق فقط (بدون أي بيانات خاصة)
+let cachedPublicMembers = {};
+let subscribers = new Set();
+let unsubGlobal = null;
+
+function subscribePublicMembers(cb) {
+  subscribers.add(cb);
+  cb(cachedPublicMembers);
+  if (!unsubGlobal) {
+    unsubGlobal = onSnapshot(
+      collection(db, "publicMembers"),
+      (snap) => {
+        const map = {};
+        snap.docs.forEach((d) => {
+          map[d.id] = d.data();
+        });
+        cachedPublicMembers = map;
+        subscribers.forEach((fn) => fn(cachedPublicMembers));
+      },
+      () => {}
+    );
+  }
+  return () => {
+    subscribers.delete(cb);
+    if (subscribers.size === 0 && unsubGlobal) {
+      unsubGlobal();
+      unsubGlobal = null;
+    }
+  };
+}
 
 /**
  * شريط التفاعلات (Reactions) القابل لإعادة الاستخدام:
  * - يعرض الإيموجي وعدد المتفاعلين.
- * - عند الضغط على "عرض المتفاعلين" (أو رقم العدد) يظهر لكل الناس نافذة بأسماء وصور كل من عمل رياكت (مُصنّفين حسب نوع الرياكت).
+ * - يجلب الاسم والصورة والفريق الحقيقي لكل شخص (حتى للرياكتات القديمة!) من reactionNames ثم publicMembers.
  * - آمن 100%: لا يكشف أي بيانات خاصة (الاسم والصورة والفريق فقط).
  */
 export default function ReactionBar({
@@ -18,25 +51,25 @@ export default function ReactionBar({
   const { t } = useSettings();
   const [modalOpen, setModalOpen] = useState(false);
   const [activeEmoji, setActiveEmoji] = useState("all");
+  const [publicMembers, setPublicMembers] = useState(cachedPublicMembers);
+
+  useEffect(() => subscribePublicMembers(setPublicMembers), []);
 
   const entries = useMemo(() => {
     const list = [];
     emojis.forEach((em) => {
       const uids = Array.isArray(reactions?.[em]) ? reactions[em] : [];
       uids.forEach((uid) => {
-        const meta = reactionNames?.[uid];
-        const info = typeof meta === "string"
-          ? { name: meta, photoURL: "", teamName: "" }
-          : {
-              name: meta?.name || t("عضو في الخدمة", "Member"),
-              photoURL: meta?.photoURL || "",
-              teamName: meta?.teamName || "",
-            };
-        list.push({ uid, emoji: em, ...info });
+        const directMeta = reactionNames?.[uid];
+        const dirMeta = publicMembers?.[uid];
+        const name = (typeof directMeta === "string" ? directMeta : directMeta?.name) || dirMeta?.name || t("عضو في الخدمة", "Member");
+        const photoURL = (typeof directMeta === "object" ? directMeta?.photoURL : "") || dirMeta?.photoURL || "";
+        const teamName = (typeof directMeta === "object" ? directMeta?.teamName : "") || dirMeta?.teamName || "";
+        list.push({ uid, emoji: em, name, photoURL, teamName });
       });
     });
     return list;
-  }, [reactions, reactionNames, emojis, t]);
+  }, [reactions, reactionNames, publicMembers, emojis, t]);
 
   const totalCount = entries.length;
   const uniqueUsersCount = new Set(entries.map((e) => e.uid)).size;
@@ -85,7 +118,6 @@ export default function ReactionBar({
               <button type="button" onClick={() => setModalOpen(false)} className="text-sm opacity-70 hover:opacity-100">✕</button>
             </div>
 
-            {/* فلتر حسب نوع الرياكت */}
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -114,7 +146,6 @@ export default function ReactionBar({
               })}
             </div>
 
-            {/* قائمة الأسماء والصور */}
             <ul className="divide-y divide-ink/5 dark:divide-white/10 overflow-y-auto flex-1 pr-1">
               {filteredEntries.map((item, idx) => (
                 <li key={`${item.uid}_${item.emoji}_${idx}`} className="py-2.5 flex items-center justify-between gap-3">

@@ -156,6 +156,12 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() || request.auth.uid == userId;
     }
 
+    match /publicMembers/{userId} {
+      allow read: if isNotBlocked();
+      allow create, update: if isNotBlocked() && (request.auth.uid == userId || isSuperAdmin());
+      allow delete: if isSuperAdmin() || request.auth.uid == userId;
+    }
+
     match /birthdayGreetings/{greetingId} {
       allow read: if isNotBlocked() &&
         (resource.data.get('toUserId', '') == request.auth.uid || resource.data.get('fromUserId', '') == request.auth.uid);

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { signInWithPopup, signOut as firebaseSignOut, onAuthStateChanged } from "firebase/auth";
-import { collection, doc, getDoc, onSnapshot, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { auth, googleProvider, db, isAdminEmail } from "../lib/firebase";
 import { sendAppNotification } from "../lib/notifications";
 import { calculateAge, mergeSchoolsWithDefaults, mergeTeamsWithDefaults, parseMonthDay } from "../lib/constants";
@@ -22,6 +22,23 @@ async function syncPublicBirthday(uid, data) {
     });
   } catch (e) {
     console.warn("Could not sync publicBirthday:", e);
+  }
+}
+
+/**
+ * مزامنة الاسم والصورة والفريق فقط (بدون أي بيانات خاصة) لعرض أسماء وصور المتفاعلين الحقيقية لكل الناس
+ */
+async function syncPublicMember(uid, data) {
+  if (!uid || !data?.name) return;
+  try {
+    await setDoc(doc(db, "publicMembers", uid), {
+      userId: uid,
+      name: data.name || "",
+      teamName: data.teamName || "",
+      photoURL: data.photoURL || "",
+    });
+  } catch (e) {
+    console.warn("Could not sync publicMember:", e);
   }
 }
 
@@ -57,6 +74,7 @@ export function AuthProvider({ children }) {
           const data = { id: snap.id, ...snap.data() };
           setProfile(data);
           if (data.birthDate && !data.blocked) syncPublicBirthday(fbUser.uid, data);
+          if (!data.blocked) syncPublicMember(fbUser.uid, data);
         } else {
           setProfile(null);
         }
@@ -139,6 +157,7 @@ export function AuthProvider({ children }) {
 
     await setDoc(doc(db, "students", user.uid), data);
     await syncPublicBirthday(user.uid, data);
+    await syncPublicMember(user.uid, data);
 
     if (effectiveTeamId) {
       await sendAppNotification({
@@ -172,9 +191,27 @@ export function AuthProvider({ children }) {
     }
     await updateDoc(doc(db, "students", user.uid), payload);
     await syncPublicBirthday(user.uid, { ...profile, ...payload });
+    await syncPublicMember(user.uid, { ...profile, ...payload });
   };
 
   const isSuperAdmin = !!user && !profile?.blocked && (isAdminEmail(user.email) || !!profile?.isAdmin);
+
+  // مزامنة تلقائية مرة واحدة للأدمن العام لملء أسماء وصور كل الأعضاء القدامى في publicMembers
+  // حتى تظهر أسماء وصور كل من تفاعل قديماً فوراً!
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    const key = "rabita_public_members_synced_v1";
+    if (localStorage.getItem(key)) return;
+    getDocs(collection(db, "students"))
+      .then((snap) => {
+        const jobs = snap.docs
+          .filter((d) => !d.data().blocked && d.data().name)
+          .map((d) => syncPublicMember(d.id, d.data()));
+        return Promise.all(jobs);
+      })
+      .then(() => localStorage.setItem(key, "1"))
+      .catch(() => {});
+  }, [isSuperAdmin]);
   const adminTeamIds = Array.from(new Set([
     ...(profile?.adminTeamIds || []),
     ...(profile?.adminTeamId ? [profile.adminTeamId] : []),
