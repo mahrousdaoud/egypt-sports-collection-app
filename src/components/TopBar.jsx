@@ -6,6 +6,12 @@ import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { isBirthdayToday } from "../lib/constants";
 import { sendAppNotification } from "../lib/notifications";
+import {
+  getNotificationPermission,
+  initOneSignalIfConfigured,
+  requestPhoneNotificationPermission,
+  showLocalOsNotification,
+} from "../lib/pushNotifications";
 
 function resolveNotifLink(n) {
   if (n.link && n.link !== "/") return n.link;
@@ -28,6 +34,26 @@ export default function TopBar({ title }) {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [openNotifs, setOpenNotifs] = useState(false);
+  const [pushPerm, setPushPerm] = useState(() => getNotificationPermission());
+
+  // تهيئة OneSignal تلقائياً لو المفاتيح مضافة في Vercel
+  useEffect(() => {
+    if (!user || !profile) return;
+    initOneSignalIfConfigured({
+      userId: user.uid,
+      teamId: profile.teamId,
+      isSuperAdmin,
+    });
+  }, [user?.uid, profile?.teamId, isSuperAdmin]);
+
+  const enablePhonePush = async () => {
+    const res = await requestPhoneNotificationPermission({
+      userId: user?.uid,
+      teamId: profile?.teamId,
+      isSuperAdmin,
+    });
+    setPushPerm(res);
+  };
 
   const displayTitle = title || t("خدمة الرياضة بمصر", "Egypt Sports Coalition");
 
@@ -72,6 +98,26 @@ export default function TopBar({ title }) {
         })
         .slice(0, 35);
       setNotifications(list);
+
+      // إظهار إشعار خارج التطبيق على الموبايل/الكمبيوتر فور وصول أي إشعار جديد غير مقروء
+      const newest = list[0];
+      if (newest && user) {
+        const lastShownKey = `rabita_last_os_notif_${user.uid}`;
+        const prevShown = localStorage.getItem(lastShownKey);
+        if (!prevShown) {
+          localStorage.setItem(lastShownKey, newest.id);
+        } else if (prevShown !== newest.id && !(newest.readBy || []).includes(user.uid)) {
+          localStorage.setItem(lastShownKey, newest.id);
+          if (getNotificationPermission() === "granted") {
+            showLocalOsNotification({
+              title: newest.title,
+              body: newest.body,
+              link: resolveNotifLink(newest),
+              tag: newest.id,
+            });
+          }
+        }
+      }
     });
   }, [user, profile?.teamId, isSuperAdmin, adminTeamIds?.join(","), excuseOfficerTeamIds?.join(",")]);
 
@@ -157,6 +203,19 @@ export default function TopBar({ title }) {
                   <span className="font-display font-bold text-sm">{t("الإشعارات (اضغط لفتح المكان)", "Notifications (click to open)")}</span>
                   <button onClick={() => setOpenNotifs(false)} className="text-xs text-teal-100/80 hover:text-white">{t("إغلاق ✕", "Close ✕")}</button>
                 </div>
+                {pushPerm === "default" && (
+                  <div className="p-3 bg-gold-500/15 border-b border-gold-500/30 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-body font-bold text-teal-950 dark:text-gold-400">
+                      {t("📲 فعّل إشعارات شاشة الموبايل", "📲 Enable phone notifications")}
+                    </span>
+                    <button
+                      onClick={enablePhonePush}
+                      className="bg-teal-900 text-sand-50 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {t("تفعيل الآن", "Enable")}
+                    </button>
+                  </div>
+                )}
                 <div className="max-h-80 overflow-y-auto divide-y divide-ink/5 dark:divide-white/5">
                   {notifications.map((n) => (
                     <button

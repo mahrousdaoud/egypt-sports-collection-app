@@ -1,5 +1,6 @@
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { db } from "./firebase";
+import { triggerBackgroundPush } from "./pushNotifications";
 
 /**
  * إرسال إشعار ذكي مع رابط مباشر (Deep Link) لفتح مكان الإشعار عند الضغط عليه:
@@ -32,6 +33,15 @@ export async function sendAppNotification({
       link: link || "/",
       readBy: [],
       createdAt: serverTimestamp(),
+    });
+
+    // إرسال إشعار Push خارج التطبيق (عبر OneSignal + Vercel Serverless المجاني إن تم إعداده)
+    triggerBackgroundPush({
+      title,
+      body,
+      targetTeamId: targetUserId ? "user" : (targetTeamId || "all"),
+      targetUserId,
+      link: link || "/",
     });
   } catch (err) {
     console.error("Failed to create notification:", err);
