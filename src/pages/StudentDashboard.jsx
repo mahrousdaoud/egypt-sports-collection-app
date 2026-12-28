@@ -10,6 +10,7 @@ import Warehouse from "./Warehouse";
 import Reports from "./Reports";
 import Devotionals from "./Devotionals";
 import CommunityGroup from "../components/CommunityGroup";
+import MentionText from "../components/MentionText";
 import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
 import {
@@ -573,7 +574,7 @@ export default function StudentDashboard() {
                           {attended && <span className="text-[11px] bg-good/15 text-good font-bold px-2 py-0.5 rounded-full whitespace-nowrap">✓ {t("حضرت", "Joined")}</span>}
                         </div>
                         <p className="text-xs opacity-60 mt-1">📍 {ev.location || "—"} · {formatArabicDate(ev.date, lang)}</p>
-                        {ev.notes && <p className="text-xs opacity-75 mt-1">{ev.notes}</p>}
+                        {ev.notes && <p className="text-xs opacity-75 mt-1"><MentionText text={ev.notes} /></p>}
                       </div>
                     );
                   })}
@@ -900,7 +901,7 @@ function MeetingList({ items, availability, onAvailability, onExcuse, event = fa
               <div>
                 <p className="font-semibold text-sm">{m.title}</p>
                 <p className="text-xs opacity-60">📍 {m.location || "—"}</p>
-                {m.notes && <p className="text-xs opacity-60">{m.notes}</p>}
+                {m.notes && <p className="text-xs opacity-60"><MentionText text={m.notes} /></p>}
                 {m.attachmentURL && (
                   <a
                     href={m.attachmentURL}

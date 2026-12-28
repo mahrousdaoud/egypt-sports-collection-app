@@ -1,38 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../lib/firebase";
+import { getCachedPublicMembers, subscribePublicMembers } from "../lib/publicMembersStore";
 import { useSettings } from "../context/AppSettingsContext";
-
-// اشتراك واحد مشترك لكل شرائط التفاعلات لجلب الاسم والصورة والفريق فقط (بدون أي بيانات خاصة)
-let cachedPublicMembers = {};
-let subscribers = new Set();
-let unsubGlobal = null;
-
-function subscribePublicMembers(cb) {
-  subscribers.add(cb);
-  cb(cachedPublicMembers);
-  if (!unsubGlobal) {
-    unsubGlobal = onSnapshot(
-      collection(db, "publicMembers"),
-      (snap) => {
-        const map = {};
-        snap.docs.forEach((d) => {
-          map[d.id] = d.data();
-        });
-        cachedPublicMembers = map;
-        subscribers.forEach((fn) => fn(cachedPublicMembers));
-      },
-      () => {}
-    );
-  }
-  return () => {
-    subscribers.delete(cb);
-    if (subscribers.size === 0 && unsubGlobal) {
-      unsubGlobal();
-      unsubGlobal = null;
-    }
-  };
-}
 
 /**
  * شريط التفاعلات (Reactions) القابل لإعادة الاستخدام:
@@ -51,7 +19,7 @@ export default function ReactionBar({
   const { t } = useSettings();
   const [modalOpen, setModalOpen] = useState(false);
   const [activeEmoji, setActiveEmoji] = useState("all");
-  const [publicMembers, setPublicMembers] = useState(cachedPublicMembers);
+  const [publicMembers, setPublicMembers] = useState(() => getCachedPublicMembers());
 
   useEffect(() => subscribePublicMembers(setPublicMembers), []);
 

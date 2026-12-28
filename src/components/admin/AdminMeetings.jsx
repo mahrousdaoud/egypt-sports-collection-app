@@ -4,9 +4,11 @@ import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { sendAppNotification } from "../../lib/notifications";
 import { smartUploadFile } from "../../lib/fileUtils";
+import MentionInput from "../MentionInput";
+import { notifyMentions } from "../../lib/mentions";
 
 export default function AdminMeetings({ type = "meeting" }) {
-  const { profile, isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
+  const { user, profile, isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
   const [items, setItems] = useState([]);
   const [teams, setTeams] = useState([]);
   const [title, setTitle] = useState("");
@@ -83,6 +85,15 @@ export default function AdminMeetings({ type = "meeting" }) {
         createdBy: profile?.name || "قائد",
       });
 
+      await notifyMentions({
+        text: `${title} ${notes}`,
+        authorId: user?.uid || "",
+        authorName: profile?.name || "قائد",
+        contextTitle: `${labelType}: ${title}`,
+        link: "/?tab=meetings",
+        skipAll: !effectiveTeamId,
+      });
+
       setTitle(""); setDate(""); setLocation(""); setNotes(""); setFile(null);
       const fi = document.getElementById("meeting-file-input");
       if (fi) fi.value = "";
@@ -145,7 +156,14 @@ export default function AdminMeetings({ type = "meeting" }) {
           </div>
         )}
 
-        <textarea placeholder="ملاحظات وتفاصيل اليوم (اختياري)" value={notes} onChange={(e) => setNotes(e.target.value)} className="field-input resize-none" rows={3} />
+        <MentionInput
+          multiline
+          rows={3}
+          placeholder="ملاحظات وتفاصيل اليوم (اختياري — استخدم @ أو # للمنشن)"
+          value={notes}
+          onChange={setNotes}
+          className="field-input"
+        />
         <div>
           <label className="field-label">ملف مرفق (PDF أو أي ملف يشرح اليوم — اختياري)</label>
           <input id="meeting-file-input" type="file" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-sm font-body" />

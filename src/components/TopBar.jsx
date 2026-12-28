@@ -25,6 +25,7 @@ function resolveNotifLink(n) {
   if (n.type === "join_approved") return "/?tab=home";
   if (n.type === "birthday") return "/?tab=home";
   if (n.type === "warehouse") return "/warehouse";
+  if (n.type === "mention") return n.link || "/";
   return "/";
 }
 
@@ -235,7 +236,9 @@ export default function TopBar({ title }) {
                                 ? "bg-gold-500/30 text-teal-950 dark:text-gold-400"
                                 : "bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-sand-100"
                         }`}>
-                          {n.targetUserId
+                          {n.type === "mention"
+                            ? (n.targetUserId ? t("📣 منشن لك", "📣 Mention") : t("📣 منشن للكل", "📣 @all"))
+                            : n.targetUserId
                             ? t("📩 إشعار خاص لك", "📩 Private")
                             : n.targetTeamId === "super_admin"
                               ? t("🛡️ طلب صلاحية", "🛡️ Access")

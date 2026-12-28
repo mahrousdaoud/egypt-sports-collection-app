@@ -6,6 +6,9 @@ import { useSettings } from "../context/AppSettingsContext";
 import { sendAppNotification } from "../lib/notifications";
 import { smartUploadFile } from "../lib/fileUtils";
 import ReactionBar from "./ReactionBar";
+import MentionInput from "./MentionInput";
+import MentionText from "./MentionText";
+import { notifyMentions } from "../lib/mentions";
 
 const EMOJIS = ["❤️", "👍", "🙏", "🔥"];
 
@@ -78,6 +81,15 @@ export default function CommunityGroup() {
         createdBy: profile.name,
       });
 
+      await notifyMentions({
+        text: postText.trim(),
+        authorId: user.uid,
+        authorName: profile.name,
+        contextTitle: isGlobal ? "منشور عام" : `منشور لفريق ${targetTeam?.name || ""}`,
+        link: "/?tab=community",
+        skipAll: isGlobal,
+      });
+
       setPostText("");
       setPostFile(null);
       const fi = document.getElementById("post-file-input");
@@ -128,12 +140,13 @@ export default function CommunityGroup() {
       </div>
 
       <form onSubmit={publishPost} className="space-y-3 bg-sand-50 dark:bg-white/5 p-4 rounded-xl border border-ink/5 dark:border-white/10">
-        <textarea
-          value={postText}
-          onChange={(e) => setPostText(e.target.value)}
+        <MentionInput
+          multiline
           rows={3}
-          placeholder={t("اكتب تأمل، إعلان، أو كلمة تشجيع...", "Write a message...")}
-          className="field-input resize-none"
+          value={postText}
+          onChange={setPostText}
+          placeholder={t("اكتب تأمل، إعلان، أو كلمة تشجيع... (استخدم @ أو # للمنشن مثل @الكل)", "Write a message... (use @ or # to mention, e.g. @everyone)")}
+          className="field-input"
         />
 
         {/* اختيار النطاق: عام لكل الفرق أو أي فريق بالاسم */}
@@ -221,7 +234,7 @@ export default function CommunityGroup() {
                 </div>
               </div>
 
-              {p.text && <p className="font-body whitespace-pre-wrap leading-7 text-sm">{p.text}</p>}
+              {p.text && <p className="font-body whitespace-pre-wrap leading-7 text-sm"><MentionText text={p.text} /></p>}
               {p.imageUrl && <img src={p.imageUrl} alt="" className="max-h-80 w-full object-contain rounded-xl bg-sand-50 dark:bg-white/5" />}
               {p.fileUrl && (
                 <a
@@ -280,6 +293,7 @@ function PostComments({ post, user, profile, isSuperAdmin, t, lang }) {
       parentId: replyTo ? (replyTo.parentId || replyTo.id) : null,
       replyToName: replyTo ? replyTo.authorName : "",
       reactions: {},
+      reactionNames: {},
       createdAt: Timestamp.now(),
     });
     if (post.authorId && post.authorId !== user.uid) {
@@ -292,6 +306,14 @@ function PostComments({ post, user, profile, isSuperAdmin, t, lang }) {
         createdBy: profile?.name || "",
       });
     }
+    await notifyMentions({
+      text: text.trim(),
+      authorId: user.uid,
+      authorName: profile?.name || user.displayName || "عضو",
+      contextTitle: "تعليق في المجموعة",
+      link: "/?tab=community",
+      excludeUserIds: post.authorId ? [post.authorId] : [],
+    });
     setText("");
     setReplyTo(null);
     setOpen(true);
@@ -366,14 +388,14 @@ function PostComments({ post, user, profile, isSuperAdmin, t, lang }) {
         </div>
       )}
 
-      <form onSubmit={sendComment} className="flex gap-2">
-        <input
+      <form onSubmit={sendComment} className="flex gap-2 items-center">
+        <MentionInput
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={replyTo ? t("اكتب ردك...", "Write a reply...") : t("اكتب تعليق...", "Write a comment...")}
-          className="field-input text-xs py-1.5 flex-1"
+          onChange={setText}
+          placeholder={replyTo ? t("اكتب ردك... (@ للمنشن)", "Write a reply... (@ to mention)") : t("اكتب تعليق أو @الكل أو #هاشتاج...", "Write a comment, @everyone, or #hashtag...")}
+          className="field-input text-xs py-1.5"
         />
-        <button className="bg-teal-900 text-sand-50 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap">
+        <button className="bg-teal-900 text-sand-50 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">
           {t("إرسال", "Send")}
         </button>
       </form>
@@ -392,7 +414,7 @@ function CommentItem({ c, user, isSuperAdmin, onReact, onReply, onDelete, t }) {
         </span>
         {canDel && <button type="button" onClick={onDelete} className="text-bad text-[10px] font-bold">{t("حذف", "Del")}</button>}
       </div>
-      <p className="leading-5">{c.text}</p>
+      <p className="leading-5 whitespace-pre-wrap"><MentionText text={c.text} /></p>
       <div className="flex flex-wrap items-center gap-2">
         <ReactionBar
           reactions={c.reactions}

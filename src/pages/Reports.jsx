@@ -7,6 +7,9 @@ import TopBar from "../components/TopBar";
 import { sendAppNotification } from "../lib/notifications";
 import { formatArabicDate } from "../lib/constants";
 import { detectFileType, smartUploadFile } from "../lib/fileUtils";
+import MentionInput from "../components/MentionInput";
+import MentionText from "../components/MentionText";
+import { notifyMentions } from "../lib/mentions";
 
 export default function Reports({ embedded = false }) {
   const { user, profile, isReportsAdmin, isSuperAdmin } = useAuth();
@@ -43,8 +46,9 @@ export default function Reports({ embedded = false }) {
         fileType = detectFileType(file.name, file.type);
       }
 
+      const reportTitle = form.title.trim() || fileName || t("تقرير جديد", "New Report");
       await addDoc(collection(db, "reports"), {
-        title: form.title.trim() || fileName || t("تقرير جديد", "New Report"),
+        title: reportTitle,
         text: form.text.trim(),
         fileUrl,
         fileName,
@@ -55,13 +59,22 @@ export default function Reports({ embedded = false }) {
       });
 
       await sendAppNotification({
-        title: `📑 تقرير جديد: ${form.title.trim() || fileName}`,
+        title: `📑 تقرير جديد: ${reportTitle}`,
         body: form.text.trim() ? form.text.trim().slice(0, 100) : `تم رفع تقرير جديد (${fileName}) في قسم التقارير.`,
         targetTeamId: "all",
         targetTeamName: "كل الفرق",
         type: "report",
         link: "/reports",
         createdBy: profile?.name || "أدمن التقارير",
+      });
+
+      await notifyMentions({
+        text: `${reportTitle} ${form.text}`,
+        authorId: user?.uid || "",
+        authorName: profile?.name || user?.displayName || "أدمن التقارير",
+        contextTitle: `تقرير: ${reportTitle}`,
+        link: "/reports",
+        skipAll: true,
       });
 
       setForm({ title: "", text: "", externalLink: "" });
@@ -145,7 +158,7 @@ export default function Reports({ embedded = false }) {
                   )}
                 </div>
 
-                {r.text && <p className="font-body text-sm whitespace-pre-wrap leading-7 opacity-85">{r.text}</p>}
+                {r.text && <p className="font-body text-sm whitespace-pre-wrap leading-7 opacity-85"><MentionText text={r.text} /></p>}
 
                 {r.fileType === "image" && r.fileUrl && (
                   <img src={r.fileUrl} alt={r.title} className="max-h-64 w-full object-contain rounded-xl bg-sand-50 dark:bg-white/5" />
@@ -180,7 +193,14 @@ export default function Reports({ embedded = false }) {
             </div>
             <div>
               <label className="field-label">{t("نص / تفاصيل التقرير (اختياري)", "Notes / Text")}</label>
-              <textarea rows={3} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} className="field-input resize-none" />
+              <MentionInput
+                multiline
+                rows={3}
+                value={form.text}
+                onChange={(val) => setForm({ ...form, text: val })}
+                className="field-input"
+                placeholder={t("اكتب تفاصيل التقرير... (استخدم @ أو # للمنشن)", "Write report details... (@ or # to mention)")}
+              />
             </div>
             <div>
               <label className="field-label">{t("رفع صورة أو ملف (PDF / Word / Excel)", "Upload image or file")}</label>

@@ -8,6 +8,9 @@ import { sendAppNotification } from "../lib/notifications";
 import { formatArabicDate } from "../lib/constants";
 import { smartUploadFile } from "../lib/fileUtils";
 import ReactionBar from "../components/ReactionBar";
+import MentionInput from "../components/MentionInput";
+import MentionText from "../components/MentionText";
+import { notifyMentions } from "../lib/mentions";
 
 const REACTIONS = ["🙏", "❤️", "✨", "👍"];
 
@@ -68,6 +71,15 @@ export default function Devotionals({ embedded = false }) {
         type: "devotional",
         link: "/devotionals",
         createdBy: profile?.name || "فريق التأمل",
+      });
+
+      await notifyMentions({
+        text: `${titleText} ${form.verse} ${form.body}`,
+        authorId: user?.uid || "",
+        authorName: profile?.name || user?.displayName || "فريق التأمل",
+        contextTitle: `تأمل: ${titleText}`,
+        link: "/devotionals",
+        skipAll: true,
       });
 
       setForm({ title: "", verse: "", body: "", externalLink: "" });
@@ -178,13 +190,13 @@ export default function Devotionals({ embedded = false }) {
 
                 {it.verse && (
                   <blockquote className="bg-gold-500/10 border border-gold-500/30 rounded-xl px-4 py-3 font-body font-bold text-sm text-teal-950 dark:text-gold-400 leading-7">
-                    « {it.verse} »
+                    « <MentionText text={it.verse} /> »
                   </blockquote>
                 )}
 
                 {it.body && (
                   <p className="font-body text-sm sm:text-base whitespace-pre-wrap leading-8 opacity-90">
-                    {it.body}
+                    <MentionText text={it.body} />
                   </p>
                 )}
 
@@ -245,7 +257,15 @@ export default function Devotionals({ embedded = false }) {
             </div>
             <div>
               <label className="field-label">{t("نص التأمل", "Reflection Text")}</label>
-              <textarea rows={5} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} required className="field-input resize-none" placeholder={t("اكتب كلمة التأمل والتشجيع...", "Write your reflection...")} />
+              <MentionInput
+                multiline
+                rows={5}
+                value={form.body}
+                onChange={(val) => setForm({ ...form, body: val })}
+                required
+                className="field-input"
+                placeholder={t("اكتب كلمة التأمل والتشجيع... (استخدم @ أو # للمنشن مثل @الكل)", "Write your reflection... (use @ or # to mention, e.g. @everyone)")}
+              />
             </div>
             <div>
               <label className="field-label">{t("صورة أو ملف مرفق (اختياري)", "Image or file (optional)")}</label>
@@ -316,6 +336,14 @@ function DevotionalComments({ devotional, user, profile, canModerate, t, lang })
         createdBy: profile?.name || "",
       });
     }
+    await notifyMentions({
+      text: text.trim(),
+      authorId: user.uid,
+      authorName: profile?.name || user.displayName || "عضو",
+      contextTitle: `تعليق في تأمل: ${devotional.title}`,
+      link: "/devotionals",
+      excludeUserIds: devotional.authorId ? [devotional.authorId] : [],
+    });
     setText("");
     setReplyTo(null);
     setOpen(true);
@@ -391,14 +419,14 @@ function DevotionalComments({ devotional, user, profile, canModerate, t, lang })
         </div>
       )}
 
-      <form onSubmit={sendComment} className="flex gap-2">
-        <input
+      <form onSubmit={sendComment} className="flex gap-2 items-center">
+        <MentionInput
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={replyTo ? t("اكتب ردك...", "Write a reply...") : t("اكتب تعليقك أو تأملك هنا...", "Write a comment...")}
-          className="field-input text-xs py-1.5 flex-1"
+          onChange={setText}
+          placeholder={replyTo ? t("اكتب ردك... (@ للمنشن)", "Write a reply... (@ to mention)") : t("اكتب تعليقك أو @الكل أو #هاشتاج...", "Write a comment, @everyone, or #hashtag...")}
+          className="field-input text-xs py-1.5"
         />
-        <button className="bg-teal-900 text-sand-50 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap">
+        <button className="bg-teal-900 text-sand-50 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">
           {t("إرسال", "Send")}
         </button>
       </form>
@@ -433,7 +461,7 @@ function DevotionalCommentItem({ c, user, canModerate, onReact, onReply, onDelet
           </button>
         )}
       </div>
-      <p className="leading-5 whitespace-pre-wrap">{c.text}</p>
+      <p className="leading-5 whitespace-pre-wrap"><MentionText text={c.text} /></p>
       <div className="flex flex-wrap items-center gap-2">
         <ReactionBar
           reactions={c.reactions}
