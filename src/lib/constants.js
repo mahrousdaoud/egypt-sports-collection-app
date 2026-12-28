@@ -1,5 +1,33 @@
 export const POINTS_PER_ATTENDANCE = 5;
 
+export const MONTHS_AR = [
+  "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+  "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+];
+export const MONTHS_EN = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/**
+ * توليد قائمة السنين ديناميكياً من سنة البداية (2025) حتى السنة الحالية (مثلاً 2026، 2027...)
+ * بالإضافة لأي سنة موجودة داخل السجلات تلقائياً بدون أي تعديل يدوي في الكود
+ */
+export function getAvailableYears(records = [], startYear = 2025) {
+  const currentYear = new Date().getFullYear();
+  const years = new Set();
+  for (let y = startYear; y <= Math.max(startYear, currentYear); y++) {
+    years.add(y);
+  }
+  records.forEach((r) => {
+    const rawDate = r?.meetingDate || r?.date || null;
+    const d = rawDate?.toDate ? rawDate.toDate() : rawDate ? new Date(rawDate) : null;
+    const y = r?.year || (d && !Number.isNaN(d.getTime()) ? d.getFullYear() : null);
+    if (y && y >= 2020 && y <= 2100) years.add(Number(y));
+  });
+  return Array.from(years).sort((a, b) => b - a);
+}
+
 export const DEFAULT_TEAMS = [
   { id: "deir_mawas", name: "ديرمواس", cashNumber: "01282802083", instapayAddress: "" },
   { id: "mallawi", name: "ملوي", cashNumber: "", instapayAddress: "" },
@@ -178,25 +206,28 @@ export function formatBirthDateArabic(birthDateStr, lang = "ar") {
  * - كل حضور = 5 نقاط
  * - كل غياب = 0 نقاط
  */
-export function computeAttendanceStats(records = [], meetingsMap = {}, year = null) {
+export function computeAttendanceStats(records = [], meetingsMap = {}, year = null, month = null) {
   const enriched = records
     .map((r) => {
       const m = meetingsMap[r.meetingId];
       const rawDate = r.meetingDate || m?.date || null;
       const dateObj = rawDate?.toDate ? rawDate.toDate() : rawDate ? new Date(rawDate) : null;
-      const recYear = r.year || (dateObj && !Number.isNaN(dateObj.getTime()) ? dateObj.getFullYear() : new Date().getFullYear());
+      const validDate = dateObj && !Number.isNaN(dateObj.getTime()) ? dateObj : null;
+      const recYear = r.year || (validDate ? validDate.getFullYear() : new Date().getFullYear());
+      const recMonth = r.month || (validDate ? validDate.getMonth() + 1 : null);
       const meetingType = r.meetingType || m?.type || "meeting";
       return {
         ...r,
         meetingType,
         meetingTitle: r.meetingTitle || m?.title || "لقاء الفريق",
         meetingLocation: m?.location || r.meetingLocation || "",
-        dateObj: dateObj && !Number.isNaN(dateObj.getTime()) ? dateObj : null,
+        dateObj: validDate,
         year: recYear,
+        month: recMonth,
         pointsEarned: r.present === true ? POINTS_PER_ATTENDANCE : 0,
       };
     })
-    .filter((r) => !year || r.year === year)
+    .filter((r) => (!year || r.year === Number(year)) && (!month || r.month === Number(month)))
     .sort((a, b) => (b.dateObj?.getTime() || 0) - (a.dateObj?.getTime() || 0));
 
   const attended = enriched.filter((r) => r.present === true);

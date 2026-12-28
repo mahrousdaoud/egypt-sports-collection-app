@@ -16,7 +16,13 @@ service cloud.firestore {
     }
 
     function isNotBlocked() {
-      return signedIn() && (!profileExists() || myProfile().get('blocked', false) != true);
+      return signedIn() && (
+        !profileExists() ||
+        (
+          myProfile().get('blocked', false) != true &&
+          myProfile().get('approvalStatus', 'approved') == 'approved'
+        )
+      );
     }
 
     function isSuperAdmin() {
@@ -85,7 +91,11 @@ service cloud.firestore {
         request.resource.data.get('isAdmin', false) == ('email' in request.auth.token && request.auth.token.email.lower() == 'shadydawoud577@gmail.com') &&
         request.resource.data.get('adminTeamIds', []).size() == 0 &&
         request.resource.data.get('adminSchoolIds', []).size() == 0 &&
-        request.resource.data.get('blocked', false) != true;
+        request.resource.data.get('blocked', false) != true &&
+        (
+          request.resource.data.get('approvalStatus', 'pending') == 'pending' ||
+          ('email' in request.auth.token && request.auth.token.email.lower() == 'shadydawoud577@gmail.com')
+        );
 
       allow update: if isSuperAdmin() ||
         (
@@ -114,6 +124,7 @@ service cloud.firestore {
           signedIn() && isNotBlocked() && request.auth.uid == studentId &&
           request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false) &&
           request.resource.data.get('blocked', false) == resource.data.get('blocked', false) &&
+          request.resource.data.get('approvalStatus', 'approved') == resource.data.get('approvalStatus', 'approved') &&
           request.resource.data.get('warehouseAdmin', false) == resource.data.get('warehouseAdmin', false) &&
           request.resource.data.get('reportsAdmin', false) == resource.data.get('reportsAdmin', false) &&
           request.resource.data.get('adminTeamIds', []) == resource.data.get('adminTeamIds', []) &&

@@ -159,7 +159,39 @@ export default function AdminAccess() {
     }
   };
 
+  const pendingJoinRequests = students.filter((s) => s.approvalStatus === "pending");
   const pendingRequests = students.filter((s) => s.leaderApprovalStatus === "pending");
+
+  const approveJoin = async (student) => {
+    setBusyId(`join_${student.id}`);
+    try {
+      await updateDoc(doc(db, "students", student.id), { approvalStatus: "approved" });
+      await sendAppNotification({
+        title: `🎉 تم قبول انضمامك إلى خدمة الرياضة بمصر`,
+        body: `أهلاً بك يا ${student.name} في فريق ${student.teamName}! يمكنك الآن استخدام كل مميزات المنصة.`,
+        targetUserId: student.id,
+        type: "join_approved",
+        link: "/?tab=home",
+        createdBy: profile?.name || "الأدمن العام",
+      });
+    } catch (err) {
+      alert("حصل خطأ: " + err.message);
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const rejectJoin = async (student) => {
+    if (!confirm(`متأكد إنك عايز ترفض طلب دخول "${student.name}"؟`)) return;
+    setBusyId(`join_${student.id}`);
+    try {
+      await updateDoc(doc(db, "students", student.id), { approvalStatus: "rejected" });
+    } catch (err) {
+      alert("حصل خطأ: " + err.message);
+    } finally {
+      setBusyId("");
+    }
+  };
   const filtered = students.filter((s) => {
     const matchesSearch = `${s.name} ${s.email} ${s.phone} ${s.teamName}`.toLowerCase().includes(search.toLowerCase());
     const matchesTeam = !teamFilter || s.teamId === teamFilter;
@@ -186,6 +218,65 @@ export default function AdminAccess() {
           </button>
         </div>
       )}
+
+      {/* طلبات الانضمام الجديدة للتطبيق (بوابة الموافقة) */}
+      <section className="card p-5 border border-gold-500/40 space-y-3">
+        <div>
+          <h3 className="font-display font-bold text-teal-950 dark:text-gold-400">
+            🔐 طلبات الانضمام الجديدة للتطبيق ({pendingJoinRequests.length})
+          </h3>
+          <p className="font-body text-xs opacity-60 mt-0.5">
+            أي شخص يدخل باللينك ويسجل بياناته بيقف عند شاشة الانتظار لحد ما توافق عليه أو ترفضه هنا.
+          </p>
+        </div>
+
+        {pendingJoinRequests.length === 0 ? (
+          <p className="text-sm font-body opacity-45 bg-sand-50 dark:bg-white/5 rounded-xl p-4 text-center">
+            لا توجد طلبات انضمام معلقة حالياً ✅
+          </p>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-3">
+            {pendingJoinRequests.map((s) => (
+              <div key={s.id} className="bg-sand-50 dark:bg-white/5 border border-gold-500/40 rounded-xl p-4 space-y-3">
+                <div className="flex items-center gap-3">
+                  {s.photoURL ? (
+                    <img src={s.photoURL} alt="" className="w-12 h-12 rounded-full object-cover border-2 border-gold-500" />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-teal-900 text-sand-50 flex items-center justify-center font-bold">{s.name?.[0]}</div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-body font-bold text-sm truncate">{s.name}</p>
+                    <p className="font-body text-xs opacity-75">
+                      فريق <b>{s.teamName}</b> {s.schoolName ? `· ${s.schoolName}` : ""} · {s.memberStatus === "old_member" ? "عضو قديم" : "عضو جديد"}
+                    </p>
+                    <p className="font-body text-[11px] opacity-60" dir="ltr">{s.phone} · {s.email}</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => approveJoin(s)}
+                    disabled={busyId === `join_${s.id}`}
+                    className="flex-1 bg-good text-white py-2 rounded-lg text-xs font-body font-bold"
+                  >
+                    ✅ قبول الدخول
+                  </button>
+                  <button
+                    onClick={() => rejectJoin(s)}
+                    disabled={busyId === `join_${s.id}`}
+                    className="bg-bad/15 text-bad border border-bad/30 px-3 py-2 rounded-lg text-xs font-body font-bold"
+                  >
+                    ✕ رفض
+                  </button>
+                  {s.phone && <a href={getTelLink(s.phone)} className="bg-teal-900 text-white px-2.5 py-2 rounded-lg text-xs">📞</a>}
+                  {(s.whatsapp || s.phone) && (
+                    <a href={getWhatsAppLink(s.whatsapp || s.phone, `أهلاً ${s.name}، بخصوص طلب انضمامك لخدمة الرياضة بمصر`)} target="_blank" rel="noreferrer" className="bg-good/15 text-good px-2.5 py-2 rounded-lg text-xs font-bold">💬</a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* طلبات صلاحيات أدمن الفريق المعلقة */}
       <section className="card p-5">

@@ -13,11 +13,14 @@ import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
 import {
   COMMITTEES,
+  MONTHS_AR,
+  MONTHS_EN,
   POINTS_PER_ATTENDANCE,
   computeAttendanceStats,
   daysUntilBirthday,
   formatArabicDate,
   formatBirthDateArabic,
+  getAvailableYears,
   getCommitteeLabel,
   isBirthdayToday,
 } from "../lib/constants";
@@ -48,6 +51,7 @@ export default function StudentDashboard() {
   const [attendance, setAttendance] = useState([]);
   const [attendanceFilter, setAttendanceFilter] = useState("all");
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(0); // 0 = كل الشهور، 1..12 = شهر محدد
   const [availability, setAvailability] = useState({});
   const [posts, setPosts] = useState([]);
   const [excuseOpen, setExcuseOpen] = useState(null);
@@ -172,8 +176,15 @@ export default function StudentDashboard() {
       });
   }, [allMeetings]);
 
-  const yearStats = useMemo(() => computeAttendanceStats(attendance, meetingsMap, selectedYear), [attendance, meetingsMap, selectedYear]);
-  const allTimeStats = useMemo(() => computeAttendanceStats(attendance, meetingsMap, null), [attendance, meetingsMap]);
+  const availableYears = useMemo(() => getAvailableYears(attendance, 2025), [attendance]);
+  const monthNames = lang === "ar" ? MONTHS_AR : MONTHS_EN;
+  const monthFilterVal = selectedMonth > 0 ? selectedMonth : null;
+
+  const yearStats = useMemo(
+    () => computeAttendanceStats(attendance, meetingsMap, selectedYear, monthFilterVal),
+    [attendance, meetingsMap, selectedYear, monthFilterVal]
+  );
+  const allTimeStats = useMemo(() => computeAttendanceStats(attendance, meetingsMap, null, null), [attendance, meetingsMap]);
 
   const birthdayToday = isBirthdayToday(profile?.birthDate);
   const daysToBirthday = daysUntilBirthday(profile?.birthDate);
@@ -450,22 +461,33 @@ export default function StudentDashboard() {
               </section>
             )}
 
-            {/* حصاد النقاط والأحداث */}
-            <div className="card p-5">
-              <div className="flex items-center justify-between gap-3 mb-4">
+            {/* حصاد النقاط والأحداث (سنين داينامك + فلتر الشهور) */}
+            <div className="card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">{t(`حصاد نقاط السنة (${selectedYear})`, `Year Points (${selectedYear})`)}</h2>
+                  <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">
+                    {t(
+                      `حصاد نقاط ${selectedMonth ? monthNames[selectedMonth - 1] + " " : "سنة "}${selectedYear}`,
+                      `Points — ${selectedMonth ? monthNames[selectedMonth - 1] + " " : ""}${selectedYear}`
+                    )}
+                  </h2>
                   <p className="text-xs font-body opacity-60">{t(`كل حضور = +${POINTS_PER_ATTENDANCE} نقاط · الغياب = 0 نقاط`, `Each attendance = +${POINTS_PER_ATTENDANCE} pts · Absent = 0`)}</p>
                 </div>
-                <select value={selectedYear} onChange={(e) => setSelectedYear(Number(e.target.value))} className="field-input w-auto py-1 text-xs font-bold">
-                  {[new Date().getFullYear(), new Date().getFullYear() - 1].map((y) => <option key={y} value={y}>{y}</option>)}
-                </select>
+                <div className="flex flex-wrap gap-2">
+                  <select value={selectedYear} onChange={(e) => { setSelectedYear(Number(e.target.value)); setSelectedMonth(0); }} className="field-input w-auto py-1 text-xs font-bold">
+                    {availableYears.map((y) => <option key={y} value={y}>{y}</option>)}
+                  </select>
+                  <select value={selectedMonth} onChange={(e) => setSelectedMonth(Number(e.target.value))} className="field-input w-auto py-1 text-xs font-bold">
+                    <option value={0}>{t("كل الشهور", "All Months")}</option>
+                    {monthNames.map((m, idx) => <option key={m} value={idx + 1}>{m}</option>)}
+                  </select>
+                </div>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
-                <StatCard label={t("نقاط السنة", "Points")} value={yearStats.points} tone="gold" />
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <StatCard label={selectedMonth ? t("نقاط الشهر", "Month Pts") : t("نقاط السنة", "Year Pts")} value={yearStats.points} tone="gold" />
                 <StatCard label={t("مرات الحضور", "Present")} value={yearStats.presentCount} tone="good" />
                 <StatCard label={t("مرات الغياب", "Absent")} value={yearStats.absentCount} tone="bad" />
-                <StatCard label={t("الأحداث التي طلعتها", "Events Attended")} value={allTimeStats.eventsAttendedCount} tone="neutral" />
+                <StatCard label={selectedMonth ? t("أحداث الشهر", "Month Events") : t("أحداث السنة", "Year Events")} value={yearStats.eventsAttendedCount} tone="neutral" />
                 <StatCard label={t("نسبة الالتزام", "Rate")} value={`${yearStats.rate}%`} tone="neutral" />
               </div>
               <div className="w-full bg-sand-100 dark:bg-white/10 rounded-full h-3 overflow-hidden">
@@ -564,18 +586,50 @@ export default function StudentDashboard() {
         {/* ====== TAB: ATTENDANCE & POINTS ====== */}
         {activeTab === "attendance" && (
           <div className="space-y-5">
-            <div className="bg-gradient-to-l from-teal-950 to-teal-900 text-sand-50 rounded-xl2 p-5 shadow-md">
+            <div className="bg-gradient-to-l from-teal-950 to-teal-900 text-sand-50 rounded-xl2 p-5 shadow-md space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-body text-xs text-gold-400 font-bold">{t(`نظام النقاط السنوي (${selectedYear})`, `Annual Points (${selectedYear})`)}</p>
+                  <p className="font-body text-xs text-gold-400 font-bold">
+                    {t(
+                      `نظام النقاط (${selectedMonth ? monthNames[selectedMonth - 1] + " " : ""}${selectedYear})`,
+                      `Points (${selectedMonth ? monthNames[selectedMonth - 1] + " " : ""}${selectedYear})`
+                    )}
+                  </p>
                   <p className="font-display font-extrabold text-3xl mt-1">{yearStats.points} {t("نقطة", "pts")}</p>
                   <p className="font-body text-xs text-teal-100/75 mt-1">
-                    {t(`${yearStats.presentCount} حضور × ${POINTS_PER_ATTENDANCE} · ${yearStats.absentCount} غياب · ${allTimeStats.eventsAttendedCount} حدث`, `${yearStats.presentCount} present × ${POINTS_PER_ATTENDANCE} · ${yearStats.absentCount} absent · ${allTimeStats.eventsAttendedCount} events`)}
+                    {t(
+                      `${yearStats.presentCount} حضور × ${POINTS_PER_ATTENDANCE} · ${yearStats.absentCount} غياب · ${yearStats.eventsAttendedCount} حدث`,
+                      `${yearStats.presentCount} present × ${POINTS_PER_ATTENDANCE} · ${yearStats.absentCount} absent · ${yearStats.eventsAttendedCount} events`
+                    )}
                   </p>
                 </div>
-                <select value={selectedYear} onChange={(e) => setSelectedYear(Number(e.target.value))} className="bg-white/10 border border-white/25 rounded-xl px-3 py-2 text-xs font-bold text-sand-50">
-                  {[new Date().getFullYear(), new Date().getFullYear() - 1].map((y) => <option key={y} value={y} className="text-ink">{y}</option>)}
+                <select value={selectedYear} onChange={(e) => { setSelectedYear(Number(e.target.value)); setSelectedMonth(0); }} className="bg-white/10 border border-white/25 rounded-xl px-3 py-2 text-xs font-bold text-sand-50">
+                  {availableYears.map((y) => <option key={y} value={y} className="text-ink">{y}</option>)}
                 </select>
+              </div>
+              {/* فلتر الشهور تحت كل سنة */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMonth(0)}
+                  className={`px-3 py-1 rounded-lg text-xs font-body font-bold whitespace-nowrap transition ${
+                    selectedMonth === 0 ? "bg-gold-500 text-teal-950" : "bg-white/10 text-sand-50 hover:bg-white/20"
+                  }`}
+                >
+                  {t("كل الشهور", "All Months")}
+                </button>
+                {monthNames.map((m, idx) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setSelectedMonth(idx + 1)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-body font-bold whitespace-nowrap transition ${
+                      selectedMonth === idx + 1 ? "bg-gold-500 text-teal-950" : "bg-white/10 text-sand-50 hover:bg-white/20"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
               </div>
             </div>
 

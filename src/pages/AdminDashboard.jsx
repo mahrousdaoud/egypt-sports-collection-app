@@ -54,9 +54,11 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     if (!isSuperAdmin) return;
-    return onSnapshot(query(collection(db, "students"), where("leaderApprovalStatus", "==", "pending")), (s) =>
-      setPendingLeadersCount(s.size)
-    );
+    return onSnapshot(collection(db, "students"), (s) => {
+      const pendingLeaders = s.docs.filter((d) => d.data().leaderApprovalStatus === "pending").length;
+      const pendingJoins = s.docs.filter((d) => d.data().approvalStatus === "pending").length;
+      setPendingLeadersCount(pendingLeaders + pendingJoins);
+    });
   }, [isSuperAdmin]);
 
   const excuseTeamScope = Array.from(new Set([...adminTeamIds, ...excuseOfficerTeamIds]));

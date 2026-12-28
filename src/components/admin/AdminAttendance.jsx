@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { collection, doc, onSnapshot, orderBy, query, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { POINTS_PER_ATTENDANCE } from "../../lib/constants";
@@ -69,6 +69,7 @@ export default function AdminAttendance() {
     if (!m) return;
     const mDate = m.date?.toDate ? m.date.toDate() : m.date ? new Date(m.date) : new Date();
     const recYear = !Number.isNaN(mDate.getTime()) ? mDate.getFullYear() : new Date().getFullYear();
+    const recMonth = !Number.isNaN(mDate.getTime()) ? mDate.getMonth() + 1 : new Date().getMonth() + 1;
 
     await setDoc(doc(db, "attendanceRecords", `${meetingId}_${s.id}`), {
       meetingId,
@@ -77,6 +78,7 @@ export default function AdminAttendance() {
       meetingDate: m.date || null,
       meetingLocation: m.location || "",
       year: recYear,
+      month: recMonth,
       studentId: s.id,
       teamId: s.teamId,
       schoolId: s.schoolId || null,
@@ -85,12 +87,22 @@ export default function AdminAttendance() {
       pointsEarned: present ? POINTS_PER_ATTENDANCE : 0,
     });
 
-    // تحديث مجموع نقاط العضو في ملفه الشخصي تلقائياً
+    // تحديث مجموع نقاط العضو في ملفه الشخصي تلقائياً (عند التحويل لغايب تنشال الـ 5 نقاط فوراً)
     const prevPresent = allRecords.filter(
       (r) => r.studentId === s.id && r.meetingId !== meetingId && r.present === true
     ).length;
     const totalPoints = (prevPresent + (present ? 1 : 0)) * POINTS_PER_ATTENDANCE;
     updateDoc(doc(db, "students", s.id), { points: totalPoints }).catch(() => {});
+  };
+
+  // إزالة تسجيل الحضور/الغياب وسحب الـ 5 نقاط نهائياً لهذا اللقاء
+  const clearRecord = async (s) => {
+    if (!meetingId) return;
+    await deleteDoc(doc(db, "attendanceRecords", `${meetingId}_${s.id}`)).catch(() => {});
+    const prevPresent = allRecords.filter(
+      (r) => r.studentId === s.id && r.meetingId !== meetingId && r.present === true
+    ).length;
+    updateDoc(doc(db, "students", s.id), { points: prevPresent * POINTS_PER_ATTENDANCE }).catch(() => {});
   };
 
   const markAllPresent = async () => {
@@ -194,16 +206,25 @@ export default function AdminAttendance() {
                   <div className="inline-flex border rounded-lg overflow-hidden">
                     <button
                       onClick={() => toggle(s, true)}
-                      className={`px-3 py-1.5 text-xs font-bold transition ${records[s.id] === true ? "bg-good text-white" : "bg-white text-good hover:bg-good/5"}`}
+                      className={`px-3 py-1.5 text-xs font-bold transition ${records[s.id] === true ? "bg-good text-white" : "bg-white dark:bg-[#1E1417] text-good hover:bg-good/5"}`}
                     >
                       حاضر (+{POINTS_PER_ATTENDANCE})
                     </button>
                     <button
                       onClick={() => toggle(s, false)}
-                      className={`px-3 py-1.5 text-xs font-bold transition ${records[s.id] === false ? "bg-bad text-white" : "bg-white text-bad hover:bg-bad/5"}`}
+                      className={`px-3 py-1.5 text-xs font-bold transition ${records[s.id] === false ? "bg-bad text-white" : "bg-white dark:bg-[#1E1417] text-bad hover:bg-bad/5"}`}
                     >
                       غايب (0)
                     </button>
+                    {records[s.id] !== undefined && (
+                      <button
+                        onClick={() => clearRecord(s)}
+                        title="إزالة التحديد وسحب النقاط"
+                        className="px-2.5 py-1.5 text-xs font-bold bg-sand-100 dark:bg-white/10 text-ink/70 dark:text-sand-100/70 hover:bg-bad/10 hover:text-bad transition"
+                      >
+                        مسح ✕
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>

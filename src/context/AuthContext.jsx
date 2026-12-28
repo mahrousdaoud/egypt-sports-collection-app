@@ -119,6 +119,8 @@ export function AuthProvider({ children }) {
       accountRole: isLeaderRequest ? "leader" : "member",
       isAdmin: superFlag,
       blocked: false,
+      // بوابة الموافقة: أي شخص جديد يسجل يبدأ "pending" لحين موافقة الأدمن العام
+      approvalStatus: superFlag ? "approved" : "pending",
       adminTeamIds: [],
       adminTeamId: null,
       adminSchoolIds: [],
@@ -139,15 +141,16 @@ export function AuthProvider({ children }) {
 
     if (effectiveTeamId) {
       await sendAppNotification({
-        title: isLeaderRequest
-          ? `طلب أدمن جديد لفريق ${reqTeam?.name || team?.name}`
-          : `عضو جديد في فريق ${team?.name}`,
+        title: superFlag
+          ? `انضمام أدمن عام: ${data.name}`
+          : `🔐 طلب انضمام جديد: ${data.name} (${team?.name || ""})`,
         body: isLeaderRequest
-          ? `سجّل ${data.name} ويطلب صلاحية أدمن فريق ${reqTeam?.name || team?.name}.`
-          : `انضم ${data.name} (${data.schoolName || "الخدمة"}) إلى فريق ${team?.name}.`,
-        targetTeamId: isLeaderRequest ? "super_admin" : effectiveTeamId,
-        targetTeamName: isLeaderRequest ? "الأدمن العام" : (team?.name || ""),
-        type: isLeaderRequest ? "leader_request" : "member_joined",
+          ? `سجّل ${data.name} ويطلب الانضمام + صلاحية أدمن فريق ${reqTeam?.name || team?.name}. راجع تبويب الطلبات للموافقة.`
+          : `سجّل ${data.name} (${data.schoolName || "عضو قديم"}) في فريق ${team?.name} وبانتظار موافقتك على دخوله التطبيق.`,
+        targetTeamId: "super_admin",
+        targetTeamName: "الأدمن العام",
+        type: "join_request",
+        link: "/admin?tab=access",
         createdBy: data.name,
       });
     }
@@ -189,6 +192,12 @@ export function AuthProvider({ children }) {
   const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer || isExcuseOfficer || !!profile?.warehouseAdmin || !!profile?.reportsAdmin;
   const isPendingLeader = !isTeamAdmin && !isSuperAdmin && profile?.leaderApprovalStatus === "pending";
   const isBlocked = !!profile?.blocked && !isAdminEmail(user?.email);
+  // الحسابات القديمة التي لا تحتوي على approvalStatus تُعتبر مقبولة تلقائياً حتى لا يُغلق التطبيق في وجه الأعضاء الحاليين
+  const approvalStatus = isAdminEmail(user?.email) || profile?.isAdmin
+    ? "approved"
+    : (profile?.approvalStatus || "approved");
+  const isPendingApproval = approvalStatus === "pending";
+  const isRejectedApproval = approvalStatus === "rejected";
 
   const value = {
     user, profile, loading,
@@ -196,6 +205,7 @@ export function AuthProvider({ children }) {
     isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer, isExcuseOfficer,
     isWarehouseMember, isReportsAdmin,
     isAnyAdmin, isPendingLeader, isBlocked,
+    approvalStatus, isPendingApproval, isRejectedApproval,
     adminTeamIds, adminSchoolIds, pledgeOfficerTeamIds, excuseOfficerTeamIds,
     adminTeamId: adminTeamIds[0] || null,
     signInWithGoogle, signOut, completeRegistration, updateProfileData, refreshProfile,

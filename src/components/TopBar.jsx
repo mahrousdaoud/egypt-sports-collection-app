@@ -14,7 +14,8 @@ function resolveNotifLink(n) {
   if (n.type === "excuse") return "/admin?tab=excuses";
   if (n.type === "excuse_reply") return "/?tab=profile";
   if (n.type === "report") return "/reports";
-  if (n.type === "leader_request") return "/admin?tab=access";
+  if (n.type === "leader_request" || n.type === "join_request") return "/admin?tab=access";
+  if (n.type === "join_approved") return "/?tab=home";
   if (n.type === "birthday") return "/?tab=home";
   if (n.type === "warehouse") return "/warehouse";
   return "/";
