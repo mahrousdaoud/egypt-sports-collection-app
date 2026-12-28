@@ -30,6 +30,7 @@ export default function StudentDetailModal({ student, onClose }) {
   const [liveExcuseIds, setLiveExcuseIds] = useState(student?.excuseOfficerTeamIds || []);
   const [liveWarehouseAdmin, setLiveWarehouseAdmin] = useState(!!student?.warehouseAdmin);
   const [liveReportsAdmin, setLiveReportsAdmin] = useState(!!student?.reportsAdmin);
+  const [liveDevotionalAdmin, setLiveDevotionalAdmin] = useState(!!student?.devotionalAdmin);
 
   useEffect(() => {
     if (!student?.id) return;
@@ -256,6 +257,9 @@ export default function StudentDetailModal({ student, onClose }) {
               </button>
               <button type="button" onClick={() => toggleSimpleRole("reportsAdmin", setLiveReportsAdmin, liveReportsAdmin)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${liveReportsAdmin ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
                 {liveReportsAdmin ? t("📑 أدمن التقارير ✓", "📑 Reports Admin ✓") : t("+ أدمن التقارير", "+ Reports Admin")}
+              </button>
+              <button type="button" onClick={() => toggleSimpleRole("devotionalAdmin", setLiveDevotionalAdmin, liveDevotionalAdmin)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${liveDevotionalAdmin ? "bg-teal-800 text-gold-400 border-teal-800" : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"}`}>
+                {liveDevotionalAdmin ? t("📖 أدمن التأمل ✓", "📖 Reflection Writer ✓") : t("+ أدمن التأمل", "+ Reflection Writer")}
               </button>
             </div>
             <div>

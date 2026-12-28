@@ -14,6 +14,7 @@ function resolveNotifLink(n) {
   if (n.type === "excuse") return "/admin?tab=excuses";
   if (n.type === "excuse_reply") return "/?tab=profile";
   if (n.type === "report") return "/reports";
+  if (n.type === "devotional") return "/devotionals";
   if (n.type === "leader_request" || n.type === "join_request") return "/admin?tab=access";
   if (n.type === "join_approved") return "/?tab=home";
   if (n.type === "birthday") return "/?tab=home";
@@ -126,6 +127,7 @@ export default function TopBar({ title }) {
           <Link to="/leaders" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("القادة", "Leaders")}</Link>
           <Link to="/warehouse" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("المخزن", "Warehouse")}</Link>
           <Link to="/reports" className="text-xs font-body text-teal-100/85 hover:text-white hidden lg:inline">{t("التقارير", "Reports")}</Link>
+          <Link to="/devotionals" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("التأمل", "Reflections")}</Link>
           <Link to="/regulations" className="text-xs font-body text-teal-100/85 hover:text-white hidden sm:inline">{t("اللائحة", "Rules")}</Link>
 
           <button onClick={toggleLang} className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-body font-bold transition">
@@ -180,7 +182,9 @@ export default function TopBar({ title }) {
                               ? t("🛡️ طلب صلاحية", "🛡️ Access")
                               : n.type === "report"
                                 ? t("📑 تقرير جديد", "📑 Report")
-                                : n.type === "birthday"
+                                : n.type === "devotional"
+                                  ? t("📖 تأمل جديد", "📖 Reflection")
+                                  : n.type === "birthday"
                                   ? t("🎂 عيد ميلاد", "🎂 Birthday")
                                   : n.targetTeamId === "all"
                                     ? t("📢 عام للجميع", "📢 All")

@@ -327,6 +327,15 @@ export default function AdminSettings() {
                   >
                     {s.reportsAdmin ? t("📑 أدمن التقارير ✓", "📑 Reports Admin ✓") : t("+ أدمن التقارير", "+ Reports Admin")}
                   </button>
+                  <button
+                    disabled={busy === `devotionalAdmin_${s.id}`}
+                    onClick={() => toggleBooleanRole(s, "devotionalAdmin")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-body font-bold border ${
+                      s.devotionalAdmin ? "bg-teal-800 text-gold-400 border-teal-800" : "bg-white dark:bg-[#1E1417] border-ink/15 dark:border-white/15"
+                    }`}
+                  >
+                    {s.devotionalAdmin ? t("📖 أدمن التأمل ✓", "📖 Reflection Writer ✓") : t("+ أدمن التأمل", "+ Reflection Writer")}
+                  </button>
                 </div>
 
                 {/* أدمن المدرسة */}

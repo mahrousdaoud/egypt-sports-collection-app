@@ -77,6 +77,11 @@ service cloud.firestore {
         (myProfile().get('reportsAdmin', false) == true || isSuperAdmin());
     }
 
+    function isDevotionalAdmin() {
+      return signedIn() && isNotBlocked() && profileExists() &&
+        (myProfile().get('devotionalAdmin', false) == true || isSuperAdmin());
+    }
+
     match /students/{studentId} {
       allow read: if signedIn() && isNotBlocked() &&
         (request.auth.uid == studentId ||
@@ -127,6 +132,7 @@ service cloud.firestore {
           request.resource.data.get('approvalStatus', 'approved') == resource.data.get('approvalStatus', 'approved') &&
           request.resource.data.get('warehouseAdmin', false) == resource.data.get('warehouseAdmin', false) &&
           request.resource.data.get('reportsAdmin', false) == resource.data.get('reportsAdmin', false) &&
+          request.resource.data.get('devotionalAdmin', false) == resource.data.get('devotionalAdmin', false) &&
           request.resource.data.get('adminTeamIds', []) == resource.data.get('adminTeamIds', []) &&
           request.resource.data.get('adminSchoolIds', []) == resource.data.get('adminSchoolIds', []) &&
           request.resource.data.get('pledgeOfficerTeamIds', []) == resource.data.get('pledgeOfficerTeamIds', []) &&
@@ -171,6 +177,13 @@ service cloud.firestore {
     match /reports/{reportId} {
       allow read: if isNotBlocked();
       allow create, update, delete: if isReportsAdmin();
+    }
+
+    match /devotionals/{devotionalId} {
+      allow read: if isNotBlocked();
+      allow create, delete: if isDevotionalAdmin();
+      allow update: if isDevotionalAdmin() ||
+        (isNotBlocked() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']));
     }
 
     match /teams/{teamId} {

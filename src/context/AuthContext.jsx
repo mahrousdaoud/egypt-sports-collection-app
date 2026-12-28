@@ -128,6 +128,7 @@ export function AuthProvider({ children }) {
       excuseOfficerTeamIds: [],
       warehouseAdmin: false,
       reportsAdmin: false,
+      devotionalAdmin: false,
       requestedAdminTeamId: isLeaderRequest ? (reqTeam?.id || effectiveTeamId) : null,
       requestedAdminTeamName: isLeaderRequest ? (reqTeam?.name || team?.name || "") : "",
       leaderApprovalStatus: isLeaderRequest ? "pending" : "none",
@@ -189,7 +190,8 @@ export function AuthProvider({ children }) {
     isSuperAdmin || isTeamAdmin || !!profile?.warehouseAdmin || (profile?.committees || []).includes("warehouse")
   );
   const isReportsAdmin = !profile?.blocked && (isSuperAdmin || !!profile?.reportsAdmin);
-  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer || isExcuseOfficer || !!profile?.warehouseAdmin || !!profile?.reportsAdmin;
+  const isDevotionalAdmin = !profile?.blocked && (isSuperAdmin || !!profile?.devotionalAdmin);
+  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer || isExcuseOfficer || !!profile?.warehouseAdmin || !!profile?.reportsAdmin || !!profile?.devotionalAdmin;
   const isPendingLeader = !isTeamAdmin && !isSuperAdmin && profile?.leaderApprovalStatus === "pending";
   const isBlocked = !!profile?.blocked && !isAdminEmail(user?.email);
   // الحسابات القديمة التي لا تحتوي على approvalStatus تُعتبر مقبولة تلقائياً حتى لا يُغلق التطبيق في وجه الأعضاء الحاليين
@@ -203,7 +205,7 @@ export function AuthProvider({ children }) {
     user, profile, loading,
     teams, mergedTeams, schools, mergedSchools,
     isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer, isExcuseOfficer,
-    isWarehouseMember, isReportsAdmin,
+    isWarehouseMember, isReportsAdmin, isDevotionalAdmin,
     isAnyAdmin, isPendingLeader, isBlocked,
     approvalStatus, isPendingApproval, isRejectedApproval,
     adminTeamIds, adminSchoolIds, pledgeOfficerTeamIds, excuseOfficerTeamIds,

@@ -19,11 +19,12 @@ import AdminSettings from "../components/admin/AdminSettings";
 import Warehouse from "./Warehouse";
 import Leaders from "./Leaders";
 import Reports from "./Reports";
+import Devotionals from "./Devotionals";
 
 export default function AdminDashboard() {
   const {
     isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer,
-    isExcuseOfficer, isWarehouseMember, isReportsAdmin,
+    isExcuseOfficer, isWarehouseMember, isReportsAdmin, isDevotionalAdmin,
     adminTeamIds, excuseOfficerTeamIds,
   } = useAuth();
   const { t } = useSettings();
@@ -99,6 +100,9 @@ export default function AdminDashboard() {
     ...((isFullTeamOrSchool || isReportsAdmin) ? [
       ["reports", t("📑 التقارير", "📑 Reports"), <Reports embedded />],
     ] : []),
+    ...((isFullTeamOrSchool || isDevotionalAdmin) ? [
+      ["devotionals", t("📖 التأمل", "📖 Reflections"), <Devotionals embedded />],
+    ] : []),
     ...(isFullTeamOrSchool ? [
       ["leaders", t("⭐ القادة", "⭐ Leaders"), <Leaders embedded />],
     ] : []),
@@ -127,6 +131,7 @@ export default function AdminDashboard() {
             <Link to="/leaders" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("⭐ القادة", "⭐ Leaders")}</Link>
             <Link to="/warehouse" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📦 المخزن", "📦 Warehouse")}</Link>
             <Link to="/reports" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📑 التقارير", "📑 Reports")}</Link>
+            <Link to="/devotionals" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📖 التأمل", "📖 Reflections")}</Link>
             <Link to="/regulations" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📜 اللائحة", "📜 Rules")}</Link>
           </div>
         </div>

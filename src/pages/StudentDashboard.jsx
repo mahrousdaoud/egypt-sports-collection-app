@@ -8,6 +8,7 @@ import TopBar from "../components/TopBar";
 import Leaders from "./Leaders";
 import Warehouse from "./Warehouse";
 import Reports from "./Reports";
+import Devotionals from "./Devotionals";
 import CommunityGroup from "../components/CommunityGroup";
 import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
@@ -70,6 +71,7 @@ export default function StudentDashboard() {
 
   const TABS = [
     ["home", t("الرئيسية", "Home"), "🏠"],
+    ["devotionals", t("التأمل", "Reflections"), "📖"],
     ["meetings", t("اللقاءات وأحداثنا", "Events"), "📅"],
     ["attendance", t("حضوري ونقاطي", "Points"), "🏆"],
     ["community", t("المجموعة", "Group"), "💬"],
@@ -672,6 +674,9 @@ export default function StudentDashboard() {
 
         {/* ====== TAB: COMMUNITY GROUP (ALL TEAMS + REACTIONS + REPLIES) ====== */}
         {activeTab === "community" && <CommunityGroup />}
+
+        {/* ====== TAB: DEVOTIONALS ====== */}
+        {activeTab === "devotionals" && <Devotionals embedded />}
 
         {/* ====== TAB: REPORTS ====== */}
         {activeTab === "reports" && <Reports embedded />}
