@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { uploadProfileAvatar } from "../lib/imageUtils";
+import { readFileAsDataUrl } from "../lib/fileUtils";
 import { COMMITTEES, calculateAge } from "../lib/constants";
 
 export default function Register() {
@@ -59,9 +60,14 @@ export default function Register() {
     if (!file) return;
     setPhotoError("");
     setPhotoFile(file);
-    const reader = new FileReader();
-    reader.onload = () => setPhotoPreview(reader.result);
-    reader.readAsDataURL(file);
+    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      setPhotoPreview((prev) => {
+        if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(file);
+      });
+    } else {
+      readFileAsDataUrl(file).then(setPhotoPreview).catch(() => {});
+    }
   };
 
   const selectedTeamId = form.accountRole === "leader"
@@ -88,7 +94,7 @@ export default function Register() {
     setSaving(true);
     try {
       const team = mergedTeams.find((tm) => tm.id === selectedTeamId);
-      let finalPhotoURL = photoPreview;
+      let finalPhotoURL = (photoPreview || "").startsWith("blob:") ? "" : photoPreview;
       if (photoFile && user?.uid) {
         finalPhotoURL = await uploadProfileAvatar(photoFile, user.uid);
       }
