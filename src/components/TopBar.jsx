@@ -14,6 +14,28 @@ import {
   showLocalOsNotification,
   triggerBackgroundPush,
 } from "../lib/pushNotifications";
+import GlobalSearchModal from "./GlobalSearchModal";
+
+const DEFAULT_NOTIF_PREFS = {
+  meetings: true,
+  devotionals: true,
+  community: true,
+  prayers: true,
+  tournaments: true,
+  quizzes: true,
+};
+
+function matchesNotifPref(n, prefs) {
+  // الإشعارات الخاصة وطلبات الإدارة لا تُكتم أبداً
+  if (n.targetUserId || n.targetTeamId === "super_admin") return true;
+  if (n.type === "meeting" || n.type === "event") return prefs.meetings !== false;
+  if (n.type === "devotional") return prefs.devotionals !== false;
+  if (n.type === "post" || n.type === "comment" || n.type === "poll") return prefs.community !== false;
+  if (n.type === "prayer") return prefs.prayers !== false;
+  if (n.type === "tournament") return prefs.tournaments !== false;
+  if (n.type === "quiz") return prefs.quizzes !== false;
+  return true;
+}
 
 function resolveNotifLink(n) {
   if (n.link && n.link !== "/") return n.link;
@@ -31,6 +53,7 @@ function resolveNotifLink(n) {
   if (n.type === "poll") return "/?tab=community";
   if (n.type === "tournament") return "/tournaments";
   if (n.type === "quiz") return "/quiz";
+  if (n.type === "suggestion") return "/suggestions";
   if (n.type === "mention") return n.link || "/";
   return "/";
 }
@@ -41,6 +64,23 @@ export default function TopBar({ title }) {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [openNotifs, setOpenNotifs] = useState(false);
+  const [openSearch, setOpenSearch] = useState(false);
+  const [showPrefs, setShowPrefs] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem("rabita_notif_prefs");
+      return saved ? { ...DEFAULT_NOTIF_PREFS, ...JSON.parse(saved) } : DEFAULT_NOTIF_PREFS;
+    } catch {
+      return DEFAULT_NOTIF_PREFS;
+    }
+  });
+  const togglePref = (key) => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try { localStorage.setItem("rabita_notif_prefs", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const [pushPerm, setPushPerm] = useState(() => getNotificationPermission());
   const [pushDiag, setPushDiag] = useState(null);
   const [testingPush, setTestingPush] = useState(false);
@@ -117,6 +157,7 @@ export default function TopBar({ title }) {
           // إشعار خاص بشخص محدد فقط (مثل قبول أو رفض اعتذار)
           if (n.targetUserId) return n.targetUserId === user.uid;
           if (n.targetTeamId === "super_admin") return isSuperAdmin;
+          if (!matchesNotifPref(n, notifPrefs)) return false;
           if (!n.targetTeamId || n.targetTeamId === "all") return true;
           if (isSuperAdmin) return true;
           return myTeams.has(n.targetTeamId);
@@ -160,7 +201,7 @@ export default function TopBar({ title }) {
         }
       }
     });
-  }, [user, profile?.teamId, isSuperAdmin, adminTeamIds?.join(","), excuseOfficerTeamIds?.join(",")]);
+  }, [user, profile?.teamId, isSuperAdmin, adminTeamIds?.join(","), excuseOfficerTeamIds?.join(","), JSON.stringify(notifPrefs)]);
 
   const unreadCount = notifications.filter((n) => !(n.readBy || []).includes(user?.uid)).length;
 
@@ -217,6 +258,10 @@ export default function TopBar({ title }) {
           <Link to="/devotionals" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("التأمل", "Reflections")}</Link>
           <Link to="/regulations" className="text-xs font-body text-teal-100/85 hover:text-white hidden sm:inline">{t("اللائحة", "Rules")}</Link>
 
+          <button onClick={() => setOpenSearch(true)} aria-label={t("بحث شامل", "Search")} title={t("بحث شامل", "Search")} className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-sm leading-none transition">
+            🔍
+          </button>
+
           <button onClick={toggleLang} className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-body font-bold transition">
             {lang === "ar" ? "EN" : "ع"}
           </button>
@@ -240,10 +285,36 @@ export default function TopBar({ title }) {
 
             {openNotifs && (
               <div className={`fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto ${lang === "ar" ? "sm:left-0" : "sm:right-0"} sm:top-11 sm:w-96 bg-white dark:bg-[#1E1417] text-ink dark:text-sand-50 rounded-xl2 shadow-2xl border border-teal-900/10 dark:border-white/10 z-50 overflow-hidden`}>
-                <div className="bg-teal-900 text-sand-50 px-4 py-3 flex items-center justify-between">
-                  <span className="font-display font-bold text-sm">{t("الإشعارات (اضغط لفتح المكان)", "Notifications (click to open)")}</span>
-                  <button onClick={() => setOpenNotifs(false)} className="text-xs text-teal-100/80 hover:text-white">{t("إغلاق ✕", "Close ✕")}</button>
+                <div className="bg-teal-900 text-sand-50 px-4 py-3 flex items-center justify-between gap-2">
+                  <span className="font-display font-bold text-sm">{t("الإشعارات", "Notifications")}</span>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setShowPrefs((s) => !s)} className="text-[11px] bg-white/15 px-2 py-0.5 rounded-lg hover:bg-white/25">
+                      ⚙️ {t("تخصيص", "Filter")}
+                    </button>
+                    <button onClick={() => setOpenNotifs(false)} className="text-xs text-teal-100/80 hover:text-white">✕</button>
+                  </div>
                 </div>
+                {showPrefs && (
+                  <div className="p-3 bg-sand-50 dark:bg-white/5 border-b border-ink/10 dark:border-white/10 flex flex-wrap gap-1.5">
+                    {[
+                      ["meetings", t("اللقاءات", "Events")],
+                      ["devotionals", t("التأمل", "Reflect")],
+                      ["community", t("المجموعة", "Group")],
+                      ["prayers", t("الصلاة", "Prayers")],
+                      ["tournaments", t("البطولات", "Leagues")],
+                      ["quizzes", t("المسابقة", "Quiz")],
+                    ].map(([k, l]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => togglePref(k)}
+                        className={`px-2 py-1 rounded-full text-[10px] font-bold border ${notifPrefs[k] ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-white dark:bg-[#1E1417] opacity-55 border-ink/10 dark:border-white/10 line-through"}`}
+                      >
+                        {notifPrefs[k] ? "✓ " : ""}{l}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {pushPerm === "default" && (
                   <div className="p-3 bg-gold-500/15 border-b border-gold-500/30 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-body font-bold text-teal-950 dark:text-gold-400">
@@ -310,7 +381,9 @@ export default function TopBar({ title }) {
                                         ? t("🏆 بطولة ومباراة", "🏆 Tournament")
                                         : n.type === "quiz"
                                           ? t("🧠 مسابقة", "🧠 Quiz")
-                                          : n.type === "birthday"
+                                          : n.type === "suggestion"
+                                            ? t("💌 اقتراح/شكوى", "💌 Feedback")
+                                            : n.type === "birthday"
                                   ? t("🎂 عيد ميلاد", "🎂 Birthday")
                                   : n.targetTeamId === "all"
                                     ? t("📢 عام للجميع", "📢 All")
@@ -371,6 +444,7 @@ export default function TopBar({ title }) {
           </button>
         </div>
       </div>
+      <GlobalSearchModal open={openSearch} onClose={() => setOpenSearch(false)} />
     </div>
   );
 }

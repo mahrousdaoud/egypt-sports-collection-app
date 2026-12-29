@@ -404,5 +404,24 @@ service cloud.firestore {
       allow create: if isNotBlocked() && request.resource.data.get('userId', '') == request.auth.uid;
       allow update, delete: if isSuperAdmin();
     }
+
+    match /leaderNotes/{noteId} {
+      allow read: if isNotBlocked() &&
+        (isSuperAdmin() || isTeamAdminOf(resource.data.get('teamId', null)) ||
+         (profileExists() && myProfile().get('adminSchoolIds', []).size() > 0));
+      allow create: if isNotBlocked() && isTeamOrSchoolLeader();
+      allow delete: if isNotBlocked() && (isSuperAdmin() || resource.data.get('authorId', '') == request.auth.uid);
+      allow update: if isSuperAdmin();
+    }
+
+    match /suggestions/{suggestionId} {
+      allow read, update, delete: if isSuperAdmin();
+      allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
+    }
+
+    match /mediaLibrary/{itemId} {
+      allow read: if isNotBlocked();
+      allow write: if isNotBlocked() && isTeamOrSchoolLeader();
+    }
   }
 }

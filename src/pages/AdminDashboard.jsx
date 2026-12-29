@@ -16,10 +16,13 @@ import AdminExcuses from "../components/admin/AdminExcuses";
 import AdminAvailability from "../components/admin/AdminAvailability";
 import AdminAccess from "../components/admin/AdminAccess";
 import AdminSettings from "../components/admin/AdminSettings";
+import AdminFollowUpRadar from "../components/admin/AdminFollowUpRadar";
+import AdminBackupSummary from "../components/admin/AdminBackupSummary";
 import Warehouse from "./Warehouse";
 import Leaders from "./Leaders";
 import Reports from "./Reports";
 import Devotionals from "./Devotionals";
+import Suggestions from "./Suggestions";
 
 export default function AdminDashboard() {
   const {
@@ -82,6 +85,7 @@ export default function AdminDashboard() {
       ["dashboard", t("📊 الداشبورد", "📊 Dashboard"), <AdminTeamDashboard onJumpToTab={changeTab} />],
       ["students", t("👥 الأعضاء والمدارس", "👥 Members"), <AdminStudents />],
       ["attendance", t("✅ الحضور والنقاط", "✅ Attendance"), <AdminAttendance />],
+      ["followup", t("🔔 رادار الافتقاد", "🔔 Follow-Up"), <AdminFollowUpRadar />],
       ["availability", t("📋 جدول التأكيد والاعتذار", "📋 RSVP Schema"), <AdminAvailability />],
     ] : []),
     ...((isFullTeamOrSchool || isExcuseOfficer) ? [
@@ -107,6 +111,8 @@ export default function AdminDashboard() {
       ["leaders", t("⭐ القادة", "⭐ Leaders"), <Leaders embedded />],
     ] : []),
     ...(isSuperAdmin ? [
+      ["suggestions", t("💌 صندوق الاقتراحات", "💌 Suggestions"), <Suggestions embedded />],
+      ["backup", t("💾 ملخص وBackup", "💾 Summary & Backup"), <AdminBackupSummary />],
       ["access", t(`🛡️ طلبات الأدمن${pendingLeadersCount ? ` (${pendingLeadersCount})` : ""}`, `🛡️ Requests${pendingLeadersCount ? ` (${pendingLeadersCount})` : ""}`), <AdminAccess />],
       ["settings", t("⚙️ الإعدادات والصلاحيات", "⚙️ Settings"), <AdminSettings />],
       ["teams", t("⚽ الفرق", "⚽ Teams"), <AdminTeams />],

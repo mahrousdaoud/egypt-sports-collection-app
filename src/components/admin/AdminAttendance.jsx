@@ -3,6 +3,7 @@ import { collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc, updateD
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { POINTS_PER_ATTENDANCE } from "../../lib/constants";
+import QrScannerModal from "./QrScannerModal";
 
 export default function AdminAttendance() {
   const { isSuperAdmin, adminTeamIds, adminSchoolIds } = useAuth();
@@ -14,6 +15,7 @@ export default function AdminAttendance() {
   const [search, setSearch] = useState("");
   const [memberCodeInput, setMemberCodeInput] = useState("");
   const [quickMsg, setQuickMsg] = useState("");
+  const [showQr, setShowQr] = useState(false);
 
   useEffect(() => onSnapshot(query(collection(db, "meetings"), orderBy("date", "desc")), (s) => {
     const x = s.docs
@@ -113,19 +115,24 @@ export default function AdminAttendance() {
     setTimeout(() => setQuickMsg(""), 3500);
   };
 
-  const handleQuickCode = async (e) => {
-    e.preventDefault();
-    const code = memberCodeInput.replace("#", "").trim().toLowerCase();
-    if (!code || !meetingId) return;
-    const found = students.find((s) => s.id.toLowerCase().startsWith(code));
+  const markByCode = async (rawCode) => {
+    const code = String(rawCode || "").replace(/^RABITA:/i, "").replace("#", "").trim().toLowerCase();
+    if (!code || !meetingId) return false;
+    const found = students.find((s) => s.id.toLowerCase() === code || s.id.toLowerCase().startsWith(code));
     if (!found) {
       setQuickMsg("❌ الكود غير مطابق لأي عضو في فريقك");
-      return;
+      return false;
     }
     await toggle(found, true);
     setQuickMsg(`✓ تم تسجيل حضور ${found.name} بنجاح (+${POINTS_PER_ATTENDANCE} نقاط)`);
     setMemberCodeInput("");
     setTimeout(() => setQuickMsg(""), 3500);
+    return true;
+  };
+
+  const handleQuickCode = async (e) => {
+    e.preventDefault();
+    await markByCode(memberCodeInput);
   };
 
   const presentCount = visible.filter((s) => records[s.id] === true).length;
@@ -158,11 +165,22 @@ export default function AdminAttendance() {
             placeholder="تسجيل حضور سريع بكود العضوية (مثال: A1B2)"
             className="field-input text-xs"
           />
+          <button type="button" onClick={() => setShowQr(true)} title="مسح QR" className="bg-teal-900 text-sand-50 font-bold px-3 rounded-xl text-xs whitespace-nowrap">
+            📷 QR
+          </button>
           <button className="bg-gold-500 text-teal-950 font-body font-bold px-4 rounded-xl text-xs whitespace-nowrap">
             تسجيل ✓
           </button>
         </form>
       </div>
+      <QrScannerModal
+        open={showQr}
+        onClose={() => setShowQr(false)}
+        onScan={async (raw) => {
+          setShowQr(false);
+          await markByCode(raw);
+        }}
+      />
 
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <input

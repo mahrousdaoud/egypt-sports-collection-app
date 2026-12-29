@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { arrayRemove, arrayUnion, collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
+import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
@@ -16,8 +16,11 @@ import {
 import CertificateModal from "../CertificateModal";
 
 export default function StudentDetailModal({ student, onClose }) {
-  const { isSuperAdmin, mergedTeams, mergedSchools } = useAuth();
+  const { user, profile, isSuperAdmin, isTeamAdmin, isSchoolAdmin, mergedTeams, mergedSchools } = useAuth();
   const { t, lang } = useSettings();
+  const [careNotes, setCareNotes] = useState([]);
+  const [newCareNote, setNewCareNote] = useState("");
+  const canSeeCareNotes = isSuperAdmin || isTeamAdmin || isSchoolAdmin;
   const [schoolId, setSchoolId] = useState(student?.schoolId || "");
   const [attendance, setAttendance] = useState([]);
   const [meetings, setMeetings] = useState({});
@@ -47,8 +50,27 @@ export default function StudentDetailModal({ student, onClose }) {
     const u3 = onSnapshot(query(collection(db, "excuses"), where("studentId", "==", student.id)), (s) =>
       setExcuses(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)))
     );
-    return () => { u1(); u2(); u3(); };
-  }, [student?.id]);
+    const u4 = canSeeCareNotes
+      ? onSnapshot(query(collection(db, "leaderNotes"), where("studentId", "==", student.id)), (s) =>
+          setCareNotes(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)))
+        )
+      : () => {};
+    return () => { u1(); u2(); u3(); u4(); };
+  }, [student?.id, canSeeCareNotes]);
+
+  const addCareNote = async (e) => {
+    e.preventDefault();
+    if (!newCareNote.trim() || !student?.id) return;
+    await addDoc(collection(db, "leaderNotes"), {
+      studentId: student.id,
+      teamId: student.teamId || null,
+      text: newCareNote.trim(),
+      authorId: user?.uid || "",
+      authorName: profile?.name || "قائد",
+      createdAt: serverTimestamp(),
+    });
+    setNewCareNote("");
+  };
 
   const currentYear = new Date().getFullYear();
   const yearStats = useMemo(() => computeAttendanceStats(attendance, meetings, currentYear), [attendance, meetings, currentYear]);
@@ -200,6 +222,42 @@ export default function StudentDetailModal({ student, onClose }) {
                   </span>
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* ملاحظات الافتقاد السرية للقادة فقط */}
+        {canSeeCareNotes && (
+          <div className="space-y-2 pt-2 border-t border-ink/10 dark:border-white/10">
+            <h4 className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+              📝 {t("ملاحظات افتقاد سرية (للقادة فقط)", "Private Leader Care Notes")}
+            </h4>
+            <form onSubmit={addCareNote} className="flex gap-2">
+              <input
+                value={newCareNote}
+                onChange={(e) => setNewCareNote(e.target.value)}
+                placeholder={t("مثال: كلمناه الثلاثاء، عنده امتحانات...", "e.g., Called Tuesday, has exams...")}
+                className="field-input text-xs py-1.5 flex-1"
+              />
+              <button className="bg-teal-900 text-sand-50 px-3 py-1.5 rounded-xl text-xs font-bold shrink-0">
+                {t("حفظ", "Save")}
+              </button>
+            </form>
+            <div className="max-h-32 overflow-y-auto space-y-1.5">
+              {careNotes.map((cn) => (
+                <div key={cn.id} className="bg-gold-500/10 rounded-xl px-3 py-2 text-xs flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-body leading-5">{cn.text}</p>
+                    <p className="text-[10px] opacity-55">{cn.authorName} · {formatArabicDate(cn.createdAt, lang)}</p>
+                  </div>
+                  {(isSuperAdmin || cn.authorId === user?.uid) && (
+                    <button type="button" onClick={() => deleteDoc(doc(db, "leaderNotes", cn.id))} className="text-bad text-[10px] font-bold shrink-0">
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {careNotes.length === 0 && <p className="text-[11px] opacity-45">{t("لا توجد ملاحظات بعد.", "No care notes yet.")}</p>}
             </div>
           </div>
         )}

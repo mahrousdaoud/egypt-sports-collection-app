@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
@@ -17,6 +18,8 @@ const REACTIONS = ["🙏", "❤️", "✨", "👍"];
 export default function Devotionals({ embedded = false }) {
   const { user, profile, isDevotionalAdmin, isSuperAdmin } = useAuth();
   const { t, lang } = useSettings();
+  const [searchParams] = useSearchParams();
+  const highlightId = searchParams.get("id") || "";
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -61,6 +64,15 @@ export default function Devotionals({ embedded = false }) {
     const q = query(collection(db, "devotionals"), orderBy("createdAt", "desc"));
     return onSnapshot(q, (snap) => setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
   }, []);
+
+  // التمرير التلقائي للتأمل عند فتح رابط مباشر (/devotionals?id=...)
+  useEffect(() => {
+    if (!highlightId || !items.length) return;
+    const el = document.getElementById(`devotional-${highlightId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightId, items.length]);
 
   const publish = async (e) => {
     e.preventDefault();
@@ -256,7 +268,13 @@ export default function Devotionals({ embedded = false }) {
           {filtered.map((it) => {
             const isDataUrl = (it.fileUrl || "").startsWith("data:");
             return (
-              <article key={it.id} className="card p-5 sm:p-6 space-y-3 border-r-4 border-r-gold-500">
+              <article
+                id={`devotional-${it.id}`}
+                key={it.id}
+                className={`card p-5 sm:p-6 space-y-3 border-r-4 border-r-gold-500 ${
+                  highlightId === it.id ? "ring-2 ring-gold-500 shadow-lg" : ""
+                }`}
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {it.authorPhoto ? (
@@ -426,79 +444,205 @@ export default function Devotionals({ embedded = false }) {
 }
 
 function DevotionalShareBar({ item, t }) {
-  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState("link"); // "link" | "text"
+  const [statusMsg, setStatusMsg] = useState("");
 
-  const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://egypt-sports-collection-app.vercel.app"}/devotionals`;
-  const parts = [
-    `📖 *${item.title || "تأمل يومي"}*`,
+  const origin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "https://egypt-sports-collection-app.vercel.app";
+  const shareUrl = `${origin}/devotionals?id=${encodeURIComponent(item.id)}`;
+
+  const fullParts = [
+    `📖 ${item.title || "تأمل يومي"}`,
     item.verse ? `« ${item.verse} »` : "",
     item.body || "",
     item.authorName ? `✍️ ${item.authorName} — خدمة الرياضة بمصر` : "خدمة الرياضة بمصر",
     `🔗 ${shareUrl}`,
   ].filter(Boolean);
-  const fullText = parts.join("\n\n");
-  const plainText = fullText.replace(/\*/g, "");
+  const fullText = fullParts.join("\n\n");
 
-  const waUrl = `https://wa.me/?text=${encodeURIComponent(fullText)}`;
-  const fbUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(plainText.slice(0, 500))}`;
+  // نص مختصر وآمن لرابط الواتساب (الروابط الطويلة جداً بالعربي بيتم إسقاطها على الموبايل!)
+  const shortLinkMsg = `📖 ${item.title || "تأمل يومي"}\n${item.verse ? `« ${item.verse.slice(0, 140)} »\n` : ""}\nاقرأ التأمل كاملاً:\n${shareUrl}`;
+  const isLong = fullText.length > 380;
+  const safeWaText = isLong
+    ? [
+        `📖 ${item.title || "تأمل يومي"}`,
+        item.verse ? `« ${item.verse.slice(0, 140)} »` : "",
+        (item.body || "").slice(0, 220) + "...",
+        `اقرأ الباقي هنا: ${shareUrl}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    : fullText;
 
-  const copyText = async (silent = false) => {
+  const currentTextForShare = mode === "link" ? shortLinkMsg : safeWaText;
+  const currentCopyContent = mode === "link" ? shareUrl : fullText;
+
+  // api.whatsapp.com/send أضمن من wa.me على أندرويد وآيفون وواتساب ويب
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(currentTextForShare)}`;
+  const fbUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`;
+
+  const flash = (msg) => {
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(""), 2500);
+  };
+
+  const copyText = async (content, msg) => {
     try {
-      await navigator.clipboard.writeText(plainText);
-      if (!silent) {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(content);
+      flash(msg);
+    } catch {
+      // بديل قديم للمتصفحات الداخلية على الآيفون
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = content;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        flash(msg);
+      } catch {
+        flash(t("اضغط مطولاً لنسخ الرابط", "Long-press to copy"));
+      }
+    }
+  };
+
+  const handleWhatsApp = () => {
+    if (mode === "text" && isLong) {
+      copyText(fullText, t("النص طويل — تم نسخ التأمل كامل لو حبيت تلصقه!", "Long text — full text copied to clipboard!"));
+    }
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const handleFacebook = () => {
+    copyText(
+      mode === "link" ? shareUrl : fullText,
+      mode === "link"
+        ? t("تم نسخ رابط التأمل — الصقه في فيسبوك", "Link copied — paste in Facebook")
+        : t("تم نسخ نص التأمل — الصقه في بوست فيسبوك", "Text copied — paste in Facebook post")
+    );
+    window.open(fbUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const handleNativeShare = async () => {
+    try {
+      if (mode === "link") {
+        await navigator.share({ title: item.title || "تأمل يومي", text: shortLinkMsg, url: shareUrl });
+      } else {
+        await navigator.share({ title: item.title || "تأمل يومي", text: fullText });
       }
     } catch {}
   };
 
-  const nativeShare = async () => {
-    try {
-      await navigator.share({
-        title: item.title || "تأمل يومي — خدمة الرياضة بمصر",
-        text: plainText,
-        url: shareUrl,
-      });
-    } catch {}
-  };
-
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <a
-        href={waUrl}
-        target="_blank"
-        rel="noreferrer"
-        className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-[#25D366]/15 text-[#128C7E] dark:text-[#4ade80] border border-[#25D366]/35 hover:opacity-85 transition whitespace-nowrap"
-      >
-        💬 {t("واتساب", "WhatsApp")}
-      </a>
-      <a
-        href={fbUrl}
-        target="_blank"
-        rel="noreferrer"
-        onClick={() => copyText(true)}
-        title={t("يفتح فيسبوك وينسخ نص التأمل تلقائياً لو حبيت تلصقه في البوست", "Opens Facebook and copies the reflection text")}
-        className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-[#1877F2]/15 text-[#1877F2] dark:text-[#60a5fa] border border-[#1877F2]/35 hover:opacity-85 transition whitespace-nowrap"
-      >
-        f {t("فيسبوك", "Facebook")}
-      </a>
+    <>
       <button
         type="button"
-        onClick={() => copyText(false)}
-        className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-sand-100 dark:bg-white/10 border border-ink/10 dark:border-white/15 hover:opacity-85 transition whitespace-nowrap"
+        onClick={() => setOpen(true)}
+        className="px-3 py-1 rounded-full text-[11px] font-body font-bold bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-gold-400 border border-teal-900/20 dark:border-white/15 hover:opacity-85 transition whitespace-nowrap"
       >
-        {copied ? `✅ ${t("تم النسخ", "Copied")}` : `📋 ${t("نسخ", "Copy")}`}
+        ↗ {t("مشاركة (واتس / فيس)", "Share")}
       </button>
-      {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
-        <button
-          type="button"
-          onClick={nativeShare}
-          className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-gold-400 border border-teal-900/15 dark:border-white/15 hover:opacity-85 transition whitespace-nowrap"
-        >
-          ↗ {t("مشاركة", "Share")}
-        </button>
+
+      {open && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+          <div className="card max-w-sm w-full p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-ink/10 dark:border-white/10 pb-2.5">
+              <h3 className="font-display font-bold text-base text-teal-950 dark:text-gold-400">
+                ↗ {t("مشاركة التأمل", "Share Reflection")}
+              </h3>
+              <button type="button" onClick={() => setOpen(false)} className="text-sm font-bold opacity-70 hover:opacity-100">✕</button>
+            </div>
+
+            {/* اختيار طريقة المشاركة: كرابط مباشر أو كنص كامل */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setMode("link")}
+                className={`py-2 px-3 rounded-xl text-xs font-body font-bold border transition ${
+                  mode === "link"
+                    ? "bg-teal-900 text-sand-50 border-teal-900 shadow-sm"
+                    : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"
+                }`}
+              >
+                🔗 {t("كرابط مباشر", "As Link")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("text")}
+                className={`py-2 px-3 rounded-xl text-xs font-body font-bold border transition ${
+                  mode === "text"
+                    ? "bg-gold-500 text-teal-950 border-gold-600 shadow-sm"
+                    : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/10"
+                }`}
+              >
+                📝 {t("كنص كامل", "As Text")}
+              </button>
+            </div>
+
+            <div className="bg-sand-50 dark:bg-white/5 border border-ink/10 dark:border-white/10 rounded-xl p-3 text-[11px] font-body leading-5 opacity-85 max-h-28 overflow-y-auto whitespace-pre-wrap">
+              {mode === "link" ? shareUrl : fullText}
+            </div>
+
+            {mode === "link" && (
+              <p className="text-[10px] opacity-65 leading-4">
+                {t("💡 الرابط يفتح التأمل مباشرة لأي عضو مسجّل في الأبليكشن.", "💡 Opens this reflection directly for registered members.")}
+              </p>
+            )}
+            {mode === "text" && isLong && (
+              <p className="text-[10px] text-teal-900 dark:text-gold-400 leading-4">
+                {t("ℹ️ لأن النص طويل، الواتساب هيفتح بملخص + الرابط، والنص الكامل هيتنسخ تلقائياً عشان تلصقه لو حبيت.", "ℹ️ Since the text is long, WhatsApp opens a preview + link and the full text is copied.")}
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleWhatsApp}
+                className="py-2.5 rounded-xl text-xs font-body font-bold bg-[#25D366] text-white shadow hover:opacity-90"
+              >
+                💬 {t("واتساب", "WhatsApp")}
+              </button>
+              <button
+                type="button"
+                onClick={handleFacebook}
+                className="py-2.5 rounded-xl text-xs font-body font-bold bg-[#1877F2] text-white shadow hover:opacity-90"
+              >
+                f {t("فيسبوك", "Facebook")}
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => copyText(currentCopyContent, mode === "link" ? t("✅ تم نسخ الرابط!", "✅ Link copied!") : t("✅ تم نسخ النص كامل!", "✅ Text copied!"))}
+                className="flex-1 py-2 rounded-xl text-xs font-body font-bold bg-sand-100 dark:bg-white/10 border border-ink/10 dark:border-white/15"
+              >
+                📋 {mode === "link" ? t("نسخ الرابط", "Copy Link") : t("نسخ النص كامل", "Copy Full Text")}
+              </button>
+              {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+                <button
+                  type="button"
+                  onClick={handleNativeShare}
+                  className="flex-1 py-2 rounded-xl text-xs font-body font-bold bg-teal-900 text-sand-50"
+                >
+                  📲 {t("تطبيقات أخرى", "More Apps")}
+                </button>
+              )}
+            </div>
+
+            {statusMsg && (
+              <p className="text-[11px] font-bold text-good text-center">{statusMsg}</p>
+            )}
+          </div>
+        </div>
       )}
-    </div>
+    </>
   );
 }
 

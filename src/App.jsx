@@ -16,6 +16,8 @@ import Tournaments from "./pages/Tournaments";
 import DrillsLibrary from "./pages/DrillsLibrary";
 import Memories from "./pages/Memories";
 import WeeklyQuiz from "./pages/WeeklyQuiz";
+import Suggestions from "./pages/Suggestions";
+import MediaLibrary from "./pages/MediaLibrary";
 
 function BlockedScreen() {
   const { signOut } = useAuth();
@@ -109,6 +111,8 @@ function Gate() {
       <Route path="/drills" element={<DrillsLibrary />} />
       <Route path="/memories" element={<Memories />} />
       <Route path="/quiz" element={<WeeklyQuiz />} />
+      <Route path="/suggestions" element={<Suggestions />} />
+      <Route path="/media" element={<MediaLibrary />} />
       <Route path="/" element={<StudentDashboard />} />
       <Route path="/admin" element={isAnyAdmin ? <AdminDashboard /> : <Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />

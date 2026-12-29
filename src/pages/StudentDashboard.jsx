@@ -14,6 +14,8 @@ import Tournaments from "./Tournaments";
 import DrillsLibrary from "./DrillsLibrary";
 import Memories from "./Memories";
 import WeeklyQuiz from "./WeeklyQuiz";
+import Suggestions from "./Suggestions";
+import MediaLibrary from "./MediaLibrary";
 import CommunityGroup from "../components/CommunityGroup";
 import MentionText from "../components/MentionText";
 import DailyVerseCard from "../components/DailyVerseCard";
@@ -88,6 +90,8 @@ export default function StudentDashboard() {
     ["drills", t("الألعاب", "Drills"), "⚽"],
     ["memories", t("الذكريات", "Photos"), "📸"],
     ["quiz", t("المسابقة", "Quiz"), "🧠"],
+    ["media", t("الترانيم والكورسات", "Media"), "🎵"],
+    ["suggestions", t("الاقتراحات", "Feedback"), "💌"],
     ["meetings", t("اللقاءات وأحداثنا", "Events"), "📅"],
     ["attendance", t("حضوري ونقاطي", "Points"), "📊"],
     ["community", t("المجموعة", "Group"), "💬"],
@@ -443,6 +447,8 @@ export default function StudentDashboard() {
                 ["reports", "📑", t("التقارير", "Reports")],
                 ["leaders", "⭐", t("القادة", "Leaders")],
                 ["warehouse", "📦", t("المخزن", "Store")],
+                ["media", "🎵", t("الترانيم", "Hymns")],
+                ["suggestions", "💌", t("اقتراح سري", "Feedback")],
               ].map(([key, icon, label]) => (
                 <button
                   key={key}
@@ -745,6 +751,12 @@ export default function StudentDashboard() {
         {/* ====== TAB: WEEKLY QUIZ ====== */}
         {activeTab === "quiz" && <WeeklyQuiz embedded />}
 
+        {/* ====== TAB: MEDIA LIBRARY ====== */}
+        {activeTab === "media" && <MediaLibrary embedded />}
+
+        {/* ====== TAB: SUGGESTIONS ====== */}
+        {activeTab === "suggestions" && <Suggestions embedded />}
+
         {/* ====== TAB: REPORTS ====== */}
         {activeTab === "reports" && <Reports embedded />}
 
@@ -890,14 +902,23 @@ export default function StudentDashboard() {
               </div>
               <span className="text-xs bg-gold-500 text-teal-950 font-bold px-2.5 py-0.5 rounded-full">{profile?.schoolName || t("عضو", "Member")}</span>
             </div>
-            <div className="flex flex-col items-center text-center my-4">
+            <div className="flex flex-col items-center text-center my-3">
               {profile?.photoURL ? (
-                <img src={profile.photoURL} alt="" className="w-24 h-24 rounded-full object-cover border-4 border-gold-500 shadow-lg mb-3" />
+                <img src={profile.photoURL} alt="" className="w-20 h-20 rounded-full object-cover border-4 border-gold-500 shadow-lg mb-2" />
               ) : (
-                <div className="w-24 h-24 rounded-full bg-white/10 border-4 border-gold-500 flex items-center justify-center text-3xl font-bold mb-3">{profile?.name?.[0]}</div>
+                <div className="w-20 h-20 rounded-full bg-white/10 border-4 border-gold-500 flex items-center justify-center text-2xl font-bold mb-2">{profile?.name?.[0]}</div>
               )}
-              <h3 className="font-display font-extrabold text-xl">{profile?.name}</h3>
-              <p className="text-gold-400 font-bold text-sm mt-0.5">{t("فريق", "Team")} {profile?.teamName}</p>
+              <h3 className="font-display font-extrabold text-lg">{profile?.name}</h3>
+              <p className="text-gold-400 font-bold text-xs mt-0.5">{t("فريق", "Team")} {profile?.teamName}</p>
+              {user?.uid && (
+                <div className="bg-white rounded-xl p-1.5 mt-3 shadow">
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(`RABITA:${user.uid}`)}`}
+                    alt="QR Code"
+                    className="w-28 h-28 object-contain"
+                  />
+                </div>
+              )}
             </div>
             <div className="bg-white/10 rounded-xl p-3 text-xs space-y-1.5 mb-4">
               <div className="flex justify-between"><span className="opacity-70">{t("رقم العضوية:", "ID:")}</span><span className="font-mono font-bold" dir="ltr">#{user?.uid?.slice(0, 8).toUpperCase()}</span></div>
