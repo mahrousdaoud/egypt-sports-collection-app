@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
@@ -63,26 +63,6 @@ export default function PrayerWall({ embedded = false }) {
       alert(err.message);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const togglePrayed = async (it) => {
-    if (!user) return;
-    const already = (it.prayedBy || []).includes(user.uid);
-    await updateDoc(doc(db, "prayerRequests", it.id), {
-      prayedBy: already ? arrayRemove(user.uid) : arrayUnion(user.uid),
-    }).catch(() => {});
-
-    // إشعار تشجيعي خاص لصاحب الطلبة (بدون كشف هوية لو سرية)
-    if (!already && it.authorId && it.authorId !== user.uid) {
-      await sendAppNotification({
-        title: "🙏 حد صلى من أجلك دلوقتي!",
-        body: `${profile?.name || "أخوك/أختك في الخدمة"} ضغط «صليتلك» على طلبتك — الرب يتمجد معاك.`,
-        targetUserId: it.authorId,
-        type: "prayer",
-        link: "/prayers",
-        createdBy: profile?.name || "",
-      });
     }
   };
 
@@ -178,8 +158,6 @@ export default function PrayerWall({ embedded = false }) {
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
           {filtered.map((it) => {
-            const prayed = (it.prayedBy || []).includes(user?.uid);
-            const prayedCount = (it.prayedBy || []).length;
             const isOwner = it.authorId === user?.uid;
             const canDelete = isOwner || isSuperAdmin;
             return (
@@ -216,31 +194,28 @@ export default function PrayerWall({ embedded = false }) {
 
                 <p className="font-body text-sm leading-7 whitespace-pre-wrap">{it.text}</p>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-ink/5 dark:border-white/10">
-                  <button
-                    onClick={() => togglePrayed(it)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-body font-bold border transition ${
-                      prayed
-                        ? "bg-gold-500 text-teal-950 border-gold-600 shadow-sm"
-                        : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/15 hover:bg-gold-500/15"
-                    }`}
-                  >
-                    🙏 {prayed ? t("صليتلك ✓", "Prayed ✓") : t("صليتلك", "I prayed")} {prayedCount > 0 ? `(${prayedCount})` : ""}
-                  </button>
-
-                  <div className="flex items-center gap-2">
-                    {(isOwner || isSuperAdmin) && (
-                      <button onClick={() => toggleAnswered(it)} className="text-[11px] font-bold text-good hover:underline">
-                        {it.answered ? t("إلغاء الاستجابة", "Reopen") : `✨ ${t("استجاب!", "Answered!")}`}
-                      </button>
-                    )}
-                    {canDelete && (
-                      <button onClick={() => removeItem(it)} className="text-[11px] font-bold text-bad hover:underline">
-                        {t("حذف", "Delete")}
-                      </button>
-                    )}
-                  </div>
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {(isOwner || isSuperAdmin) && (
+                    <button onClick={() => toggleAnswered(it)} className="text-[11px] font-bold text-good hover:underline">
+                      {it.answered ? t("إلغاء الاستجابة", "Reopen") : `✨ ${t("استجاب!", "Answered!")}`}
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button onClick={() => removeItem(it)} className="text-[11px] font-bold text-bad hover:underline">
+                      {t("حذف الطلبة", "Delete")}
+                    </button>
+                  )}
                 </div>
+
+                {/* الصلوات المكتوبة بأيدي الأعضاء (اسم وصورة اللي صلى ظاهرة دائماً) */}
+                <WrittenPrayers
+                  request={it}
+                  user={user}
+                  profile={profile}
+                  isSuperAdmin={isSuperAdmin}
+                  t={t}
+                  lang={lang}
+                />
               </article>
             );
           })}
@@ -254,6 +229,130 @@ export default function PrayerWall({ embedded = false }) {
     <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-12">
       <TopBar title={t("طلبات الصلاة — خدمة الرياضة بمصر", "Prayer Wall — Egypt Sports Coalition")} />
       <main className="max-w-5xl mx-auto px-4 py-6">{content}</main>
+    </div>
+  );
+}
+
+/**
+ * قسم الصلوات المكتوبة بأيدي الأعضاء تحت كل طلبة صلاة
+ * (الطلبة تفضل سرية لو صاحبها اختار كده، واللي بيصلي اسمه وصورته وصلاته ظاهرين)
+ */
+function WrittenPrayers({ request, user, profile, isSuperAdmin, t, lang }) {
+  const [prayers, setPrayers] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [prayerText, setPrayerText] = useState("");
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    const q = query(collection(db, "prayerRequests", request.id, "prayers"), orderBy("createdAt", "asc"));
+    return onSnapshot(q, (snap) => setPrayers(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+  }, [request.id]);
+
+  const sendPrayer = async (e) => {
+    e.preventDefault();
+    if (!prayerText.trim() || !user) return;
+    setSending(true);
+    try {
+      await addDoc(collection(db, "prayerRequests", request.id, "prayers"), {
+        text: prayerText.trim(),
+        authorId: user.uid,
+        authorName: profile?.name || user.displayName || "عضو",
+        authorPhoto: profile?.photoURL || "",
+        authorTeam: profile?.teamName || "",
+        createdAt: serverTimestamp(),
+      });
+
+      // إشعار تشجيعي خاص لصاحب الطلبة (حتى لو طلبته سرية، هويته تظل مخفية)
+      if (request.authorId && request.authorId !== user.uid) {
+        await sendAppNotification({
+          title: `🙏 ${profile?.name || "عضو"} كتبلك صلاة من قلبه!`,
+          body: prayerText.trim().slice(0, 100),
+          targetUserId: request.authorId,
+          type: "prayer",
+          link: "/prayers",
+          createdBy: profile?.name || "",
+        });
+      }
+
+      setPrayerText("");
+      setOpen(true);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="bg-sand-50 dark:bg-white/5 rounded-xl p-3 space-y-2.5 border border-ink/5 dark:border-white/10">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="text-xs font-body font-bold text-teal-900 dark:text-gold-400"
+      >
+        🙏 {open
+          ? t(`إخفاء الصلوات (${prayers.length})`, `Hide prayers (${prayers.length})`)
+          : t(`الصلوات المكتوبة (${prayers.length})`, `Written prayers (${prayers.length})`)}
+      </button>
+
+      {open && (
+        <div className="space-y-2">
+          {prayers.map((p) => {
+            const canDel = p.authorId === user?.uid || isSuperAdmin;
+            return (
+              <div key={p.id} className="bg-white dark:bg-[#1E1417] rounded-xl p-2.5 text-xs space-y-1.5 border border-gold-500/20">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {p.authorPhoto ? (
+                      <img src={p.authorPhoto} alt="" className="w-6 h-6 rounded-full object-cover border border-gold-500 shrink-0" />
+                    ) : (
+                      <div className="w-6 h-6 rounded-full bg-teal-900/10 text-teal-900 dark:text-gold-400 flex items-center justify-center font-bold text-[10px] shrink-0">
+                        {p.authorName?.[0] || "؟"}
+                      </div>
+                    )}
+                    <div className="truncate">
+                      <span className="font-bold text-teal-950 dark:text-gold-400">{p.authorName}</span>
+                      {p.authorTeam && <span className="opacity-55 text-[10px] mr-1"> · {p.authorTeam}</span>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[9px] opacity-45">{formatArabicDate(p.createdAt, lang)}</span>
+                    {canDel && (
+                      <button
+                        type="button"
+                        onClick={() => deleteDoc(doc(db, "prayerRequests", request.id, "prayers", p.id))}
+                        className="text-bad text-[10px] font-bold"
+                      >
+                        {t("حذف", "Del")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="font-body leading-6 whitespace-pre-wrap">{p.text}</p>
+              </div>
+            );
+          })}
+          {prayers.length === 0 && (
+            <p className="text-[11px] opacity-50">{t("كن أول من يكتب صلاة من أجل هذه الطلبة 🙏", "Be the first to write a prayer 🙏")}</p>
+          )}
+        </div>
+      )}
+
+      <form onSubmit={sendPrayer} className="space-y-2">
+        <textarea
+          rows={2}
+          value={prayerText}
+          onChange={(e) => setPrayerText(e.target.value)}
+          placeholder={t("اكتب صلاتك بكلماتك من أجل هذه الطلبة... (سيظهر اسمك وصورتك)", "Write a prayer in your own words... (your name & photo will appear)")}
+          className="field-input text-xs resize-none"
+        />
+        <button
+          disabled={sending || !prayerText.trim()}
+          className="bg-gold-500 hover:bg-gold-600 disabled:opacity-50 text-teal-950 px-4 py-1.5 rounded-xl text-xs font-body font-bold shadow-sm"
+        >
+          {sending ? t("جاري الإرسال...", "Sending...") : `🙏 ${t("إرسال الصلاة", "Send Prayer")}`}
+        </button>
+      </form>
     </div>
   );
 }

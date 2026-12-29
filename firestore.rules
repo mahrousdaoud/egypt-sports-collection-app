@@ -331,11 +331,17 @@ service cloud.firestore {
       allow update: if isNotBlocked() &&
         (
           request.auth.uid == resource.data.get('authorId', '') ||
-          isSuperAdmin() ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prayedBy'])
+          isSuperAdmin()
         );
       allow delete: if isNotBlocked() &&
         (request.auth.uid == resource.data.get('authorId', '') || isSuperAdmin());
+
+      match /prayers/{writtenPrayerId} {
+        allow read: if isNotBlocked();
+        allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
+        allow update, delete: if isNotBlocked() &&
+          (request.auth.uid == resource.data.get('authorId', '') || isSuperAdmin());
+      }
     }
 
     match /polls/{pollId} {
