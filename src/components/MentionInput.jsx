@@ -32,7 +32,7 @@ export default function MentionInput({
     const list = [
       {
         userId: "__all__",
-        name: t("الكل", "everyone"),
+        name: "all",
         teamName: t("إشعار لجميع الأعضاء", "Notify everyone"),
         photoURL: "",
         isAll: true,

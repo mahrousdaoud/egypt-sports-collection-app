@@ -158,7 +158,7 @@ export default function Devotionals({ embedded = false }) {
       const mentionsAll = hasAllMention(fullText);
 
       await sendAppNotification({
-        title: mentionsAll ? `📣 @الكل — 📖 تأمل جديد: ${titleText}` : `📖 تأمل جديد: ${titleText}`,
+        title: mentionsAll ? `📣 @all — 📖 تأمل جديد: ${titleText}` : `📖 تأمل جديد: ${titleText}`,
         body: form.verse.trim() || form.body.trim().slice(0, 100) || "تم نشر تأمل روحي جديد للجميع.",
         targetTeamId: "all",
         targetTeamName: "كل الفرق",
@@ -365,7 +365,7 @@ export default function Devotionals({ embedded = false }) {
                 onChange={(val) => setForm({ ...form, body: val })}
                 required
                 className="field-input"
-                placeholder={t("اكتب كلمة التأمل والتشجيع... (استخدم @ أو # للمنشن مثل @الكل)", "Write your reflection... (use @ or # to mention, e.g. @everyone)")}
+                placeholder={t("اكتب كلمة التأمل والتشجيع... (استخدم @ أو # للمنشن مثل @all)", "Write your reflection... (use @ or # to mention, e.g. @all)")}
               />
             </div>
             <div>
@@ -548,7 +548,7 @@ function DevotionalComments({ devotional, user, profile, canModerate, t, lang })
         <MentionInput
           value={text}
           onChange={setText}
-          placeholder={replyTo ? t("اكتب ردك... (@ للمنشن)", "Write a reply... (@ to mention)") : t("اكتب تعليقك أو @الكل أو #هاشتاج...", "Write a comment, @everyone, or #hashtag...")}
+          placeholder={replyTo ? t("اكتب ردك... (@ للمنشن)", "Write a reply... (@ to mention)") : t("اكتب تعليقك أو @all أو #هاشتاج...", "Write a comment, @all, or #hashtag...")}
           className="field-input text-xs py-1.5"
         />
         <button className="bg-teal-900 text-sand-50 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">

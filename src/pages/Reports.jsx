@@ -62,7 +62,7 @@ export default function Reports({ embedded = false }) {
       const mentionsAll = hasAllMention(fullReportText);
 
       await sendAppNotification({
-        title: mentionsAll ? `📣 @الكل — 📑 تقرير جديد: ${reportTitle}` : `📑 تقرير جديد: ${reportTitle}`,
+        title: mentionsAll ? `📣 @all — 📑 تقرير جديد: ${reportTitle}` : `📑 تقرير جديد: ${reportTitle}`,
         body: form.text.trim() ? form.text.trim().slice(0, 100) : `تم رفع تقرير جديد (${fileName}) في قسم التقارير.`,
         targetTeamId: "all",
         targetTeamName: "كل الفرق",

@@ -75,7 +75,7 @@ export default function CommunityGroup() {
 
       await sendAppNotification({
         title: mentionsAll
-          ? `📣 @الكل — ${isGlobal ? `منشور عام من ${profile.name}` : `فريق ${targetTeam?.name || ""}`}`
+          ? `📣 @all — ${isGlobal ? `منشور عام من ${profile.name}` : `فريق ${targetTeam?.name || ""}`}`
           : (isGlobal ? `منشور عام من ${profile.name}` : `منشور جديد لفريق ${targetTeam?.name || ""}`),
         body: postText.trim() ? postText.trim().slice(0, 100) : (isImage ? "شارك صورة جديدة" : `شارك ملف: ${attachmentName}`),
         targetTeamId: isGlobal ? "all" : (targetTeam?.id || postScope),
@@ -149,7 +149,7 @@ export default function CommunityGroup() {
           rows={3}
           value={postText}
           onChange={setPostText}
-          placeholder={t("اكتب تأمل، إعلان، أو كلمة تشجيع... (استخدم @ أو # للمنشن مثل @الكل)", "Write a message... (use @ or # to mention, e.g. @everyone)")}
+          placeholder={t("اكتب تأمل، إعلان، أو كلمة تشجيع... (استخدم @ أو # للمنشن مثل @all)", "Write a message... (use @ or # to mention, e.g. @all)")}
           className="field-input"
         />
 
@@ -396,7 +396,7 @@ function PostComments({ post, user, profile, isSuperAdmin, t, lang }) {
         <MentionInput
           value={text}
           onChange={setText}
-          placeholder={replyTo ? t("اكتب ردك... (@ للمنشن)", "Write a reply... (@ to mention)") : t("اكتب تعليق أو @الكل أو #هاشتاج...", "Write a comment, @everyone, or #hashtag...")}
+          placeholder={replyTo ? t("اكتب ردك... (@ للمنشن)", "Write a reply... (@ to mention)") : t("اكتب تعليق أو @all أو #هاشتاج...", "Write a comment, @all, or #hashtag...")}
           className="field-input text-xs py-1.5"
         />
         <button className="bg-teal-900 text-sand-50 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">

@@ -35,7 +35,7 @@ export async function notifyMentions({
 
   if (mentionsEveryone && !skipAll) {
     await sendAppNotification({
-      title: `📣 @الكل — ${authorName} في: ${contextTitle}`,
+      title: `📣 @all — ${authorName} في: ${contextTitle}`,
       body: text.slice(0, 120),
       targetTeamId: "all",
       targetTeamName: "كل الفرق",
