@@ -137,6 +137,9 @@ export async function smartUploadFile(file, storagePath) {
   const isImage =
     (file.type || "").startsWith("image/") ||
     /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(file.name || "");
+  const isVideo =
+    (file.type || "").startsWith("video/") ||
+    /\.(mp4|mov|webm|m4v|avi|mkv|3gp)$/i.test(file.name || "");
   const safeName = file.name || "file";
 
   if (isImage) {
@@ -146,24 +149,29 @@ export async function smartUploadFile(file, storagePath) {
         const storageRef = ref(storage, storagePath);
         await uploadBytes(storageRef, blob, { contentType: "image/jpeg" });
         const url = await getDownloadURL(storageRef);
-        return { url, fileName: safeName, isImage: true, mode: "storage" };
+        return { url, fileName: safeName, isImage: true, isVideo: false, mode: "storage" };
       } catch {
-        return { url: dataUrl, fileName: safeName, isImage: true, mode: "inline" };
+        return { url: dataUrl, fileName: safeName, isImage: true, isVideo: false, mode: "inline" };
       }
     }
-    return { url: dataUrl, fileName: safeName, isImage: true, mode: "inline" };
+    return { url: dataUrl, fileName: safeName, isImage: true, isVideo: false, mode: "inline" };
   }
 
-  // ملف مستند (PDF / Word / Excel / ...)
+  // ملف فيديو أو مستند (PDF / Word / Excel / MP4 / MOV / ...)
   try {
     const storageRef = ref(storage, storagePath);
-    await uploadBytes(storageRef, file);
+    await uploadBytes(storageRef, file, file.type ? { contentType: file.type } : undefined);
     const url = await getDownloadURL(storageRef);
-    return { url, fileName: safeName, isImage: false, mode: "storage" };
+    return { url, fileName: safeName, isImage: false, isVideo, mode: "storage" };
   } catch {
     if (file.size <= MAX_INLINE_DOC_BYTES) {
       const dataUrl = await readFileAsDataUrl(file);
-      return { url: dataUrl, fileName: safeName, isImage: false, mode: "inline" };
+      return { url: dataUrl, fileName: safeName, isImage: false, isVideo, mode: "inline" };
+    }
+    if (isVideo) {
+      throw new Error(
+        `حجم الفيديو (${(file.size / (1024 * 1024)).toFixed(1)}MB) أكبر من الحد المجاني (650KB) لأن Firebase Storage غير مفعّل على الخطة المجانية. ارفعه على Google Drive أو YouTube (غير مدرج) وضع رابطه في خانة الرابط بالأسفل وهيتعرض جوه الألبوم مباشرة!`
+      );
     }
     throw new Error(
       "حجم الملف أكبر من 650KB وخطة Firebase المجانية لا تحتوي على Storage. ارفع الملف على Google Drive وضع رابطه في خانة (رابط خارجي) بالأسفل."
@@ -174,7 +182,8 @@ export async function smartUploadFile(file, storagePath) {
 export function detectFileType(fileName = "", mimeType = "") {
   const mime = (mimeType || "").toLowerCase();
   const name = (fileName || "").toLowerCase();
-  if (mime.startsWith("image/") || name.match(/\.(png|jpe?g|webp|gif)$/)) return "image";
+  if (mime.startsWith("image/") || name.match(/\.(png|jpe?g|webp|gif|heic|heif)$/)) return "image";
+  if (mime.startsWith("video/") || name.match(/\.(mp4|mov|webm|m4v|avi|mkv|3gp)$/)) return "video";
   if (mime.includes("pdf") || name.endsWith(".pdf")) return "pdf";
   if (name.match(/\.(xls|xlsx|csv)$/)) return "excel";
   if (name.match(/\.(doc|docx)$/)) return "word";

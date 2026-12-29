@@ -5,7 +5,35 @@ import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
 import ReactionBar from "../components/ReactionBar";
-import { smartUploadFile } from "../lib/fileUtils";
+import { detectFileType, smartUploadFile } from "../lib/fileUtils";
+
+function parseMediaSource(url = "", explicitType = "") {
+  const clean = String(url || "").trim();
+  if (!clean) return { kind: "none", src: "" };
+
+  // YouTube (watch?v=, youtu.be/, shorts/, embed/)
+  const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/);
+  if (ytMatch) {
+    return { kind: "iframe", isVideo: true, src: `https://www.youtube.com/embed/${ytMatch[1]}` };
+  }
+
+  // Google Drive file link -> preview iframe
+  const driveMatch = clean.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9_-]+)/);
+  if (driveMatch) {
+    return { kind: "iframe", isVideo: true, src: `https://drive.google.com/file/d/${driveMatch[1]}/preview` };
+  }
+
+  // Inline video data URL أو رابط فيديو مباشر
+  if (
+    explicitType === "video" ||
+    clean.startsWith("data:video/") ||
+    /\.(mp4|mov|webm|m4v|avi|mkv|3gp)(\?|$)/i.test(clean)
+  ) {
+    return { kind: "video", isVideo: true, src: clean };
+  }
+
+  return { kind: "image", isVideo: false, src: clean };
+}
 
 export default function Memories({ embedded = false }) {
   const { user, profile, isSuperAdmin, isTeamAdmin } = useAuth();
@@ -17,7 +45,7 @@ export default function Memories({ embedded = false }) {
   const [showPhotoForm, setShowPhotoForm] = useState(false);
   const [lightbox, setLightbox] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState([]);
   const [aForm, setAForm] = useState({ title: "", year: String(new Date().getFullYear()), description: "" });
   const [pForm, setPForm] = useState({ caption: "", externalUrl: "" });
 
@@ -54,7 +82,7 @@ export default function Memories({ embedded = false }) {
   };
 
   const deleteAlbum = async (al) => {
-    if (!confirm(t(`حذف الألبوم "${al.title}" وكل صوره؟`, `Delete album "${al.title}" and all photos?`))) return;
+    if (!confirm(t(`حذف الألبوم "${al.title}" وكل محتوياته؟`, `Delete album "${al.title}" and all items?`))) return;
     const linked = photos.filter((p) => p.albumId === al.id);
     await Promise.all([
       ...linked.map((p) => deleteDoc(doc(db, "memoryPhotos", p.id)).catch(() => {})),
@@ -63,28 +91,50 @@ export default function Memories({ embedded = false }) {
     setActiveAlbumId("");
   };
 
-  const addPhoto = async (e) => {
+  const handleFilePick = (e) => {
+    const selected = Array.from(e.target.files || []);
+    setFiles(selected);
+  };
+
+  const addMedia = async (e) => {
     e.preventDefault();
-    if (!currentAlbum || (!file && !pForm.externalUrl.trim())) return;
+    if (!currentAlbum || (!files.length && !pForm.externalUrl.trim())) return;
     setSaving(true);
     try {
-      let imageUrl = pForm.externalUrl.trim();
-      if (file) {
-        const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const uploaded = await smartUploadFile(file, `memories/${currentAlbum.id}/${Date.now()}_${safe}`);
-        imageUrl = uploaded.url;
+      if (files.length > 0) {
+        for (const f of files) {
+          const safe = f.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const uploaded = await smartUploadFile(f, `memories/${currentAlbum.id}/${Date.now()}_${safe}`);
+          const mediaType = uploaded.isVideo || detectFileType(f.name, f.type) === "video" ? "video" : "image";
+          await addDoc(collection(db, "memoryPhotos"), {
+            albumId: currentAlbum.id,
+            imageUrl: uploaded.url,
+            mediaType,
+            fileName: uploaded.fileName || f.name,
+            caption: pForm.caption.trim(),
+            authorId: user?.uid || "",
+            authorName: profile?.name || "",
+            reactions: {},
+            reactionNames: {},
+            createdAt: serverTimestamp(),
+          });
+        }
+      } else {
+        const ext = pForm.externalUrl.trim();
+        const parsed = parseMediaSource(ext);
+        await addDoc(collection(db, "memoryPhotos"), {
+          albumId: currentAlbum.id,
+          imageUrl: ext,
+          mediaType: parsed.isVideo ? "video" : "image",
+          caption: pForm.caption.trim(),
+          authorId: user?.uid || "",
+          authorName: profile?.name || "",
+          reactions: {},
+          reactionNames: {},
+          createdAt: serverTimestamp(),
+        });
       }
-      await addDoc(collection(db, "memoryPhotos"), {
-        albumId: currentAlbum.id,
-        imageUrl,
-        caption: pForm.caption.trim(),
-        authorId: user?.uid || "",
-        authorName: profile?.name || "",
-        reactions: {},
-        reactionNames: {},
-        createdAt: serverTimestamp(),
-      });
-      setFile(null);
+      setFiles([]);
       setPForm({ caption: "", externalUrl: "" });
       setShowPhotoForm(false);
     } catch (err) {
@@ -110,15 +160,19 @@ export default function Memories({ embedded = false }) {
     await updateDoc(doc(db, "memoryPhotos", photo.id), { reactions, reactionNames }).catch(() => {});
   };
 
+  const hasLargeVideoSelected = files.some(
+    (f) => detectFileType(f.name, f.type) === "video" && f.size > 650 * 1024
+  );
+
   const content = (
     <div className="space-y-5">
       <div className="bg-gradient-to-l from-teal-950 via-teal-900 to-teal-800 text-sand-50 rounded-xl2 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-md">
         <div>
           <h2 className="font-display font-extrabold text-xl sm:text-2xl text-gold-400">
-            📸 {t("ألبوم ذكريات الخدمة", "Ministry Memories Album")}
+            📸 {t("ألبوم ذكريات الخدمة (صور وفيديوهات)", "Ministry Memories (Photos & Videos)")}
           </h2>
           <p className="font-body text-xs sm:text-sm text-teal-100/80 mt-1">
-            {t("صور البطولات والمؤتمرات واللقاءات محفوظة ومنظمة بدل ما تضيع في الشات.", "Photos from tournaments, camps, and meetings organized by event & year.")}
+            {t("ارفع صور أو فيديوهات من أندرويد أو آيفون أو اللاب — أو أضف رابط فيديو YouTube / Google Drive.", "Upload photos or videos from Android, iPhone, or laptop — or paste a YouTube / Drive link.")}
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
@@ -128,8 +182,8 @@ export default function Memories({ embedded = false }) {
             </button>
           )}
           {currentAlbum && (
-            <button onClick={() => setShowPhotoForm(true)} className="bg-white/15 hover:bg-white/25 text-sand-50 px-3.5 py-2 rounded-xl text-xs font-bold">
-              📷 {t("إضافة صورة", "Add Photo")}
+            <button onClick={() => { setFiles([]); setPForm({ caption: "", externalUrl: "" }); setShowPhotoForm(true); }} className="bg-white/15 hover:bg-white/25 text-sand-50 px-3.5 py-2 rounded-xl text-xs font-bold">
+              📷 {t("إضافة صورة / فيديو", "Add Photo / Video")}
             </button>
           )}
         </div>
@@ -167,53 +221,105 @@ export default function Memories({ embedded = false }) {
           )}
 
           {albumPhotos.length === 0 ? (
-            <div className="card p-8 text-center text-xs opacity-50">{t("الألبوم فاضي — أضف أول صورة!", "No photos yet — add the first one!")}</div>
+            <div className="card p-8 text-center text-xs opacity-50">{t("الألبوم فاضي — أضف أول صورة أو فيديو!", "No items yet — add the first photo or video!")}</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {albumPhotos.map((ph) => (
-                <figure key={ph.id} className="card overflow-hidden flex flex-col">
-                  <button type="button" onClick={() => setLightbox(ph)} className="bg-sand-50 dark:bg-white/5 h-56 overflow-hidden">
-                    <img src={ph.imageUrl} alt={ph.caption || ""} className="w-full h-full object-cover hover:scale-105 transition duration-300" />
-                  </button>
-                  <figcaption className="p-3 space-y-2 flex-1 flex flex-col justify-between">
-                    <div>
-                      {ph.caption && <p className="text-xs font-body font-bold">{ph.caption}</p>}
-                      <p className="text-[10px] opacity-55">{ph.authorName}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <ReactionBar
-                        reactions={ph.reactions}
-                        reactionNames={ph.reactionNames}
-                        emojis={["❤️", "🔥", "👏"]}
-                        currentUserId={user?.uid}
-                        onToggle={(em) => toggleReaction(ph, em)}
-                        compact
-                      />
-                      {(ph.authorId === user?.uid || canManageAlbums) && (
-                        <button onClick={() => confirm(t("حذف الصورة؟", "Delete photo?")) && deleteDoc(doc(db, "memoryPhotos", ph.id))} className="text-[10px] text-bad font-bold">
-                          {t("حذف", "Del")}
+              {albumPhotos.map((ph) => {
+                const media = parseMediaSource(ph.imageUrl, ph.mediaType);
+                return (
+                  <figure key={ph.id} className="card overflow-hidden flex flex-col">
+                    <div className="relative bg-black/5 dark:bg-white/5 h-56 overflow-hidden flex items-center justify-center">
+                      {media.kind === "video" ? (
+                        <video
+                          src={media.src}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full object-contain bg-black"
+                        />
+                      ) : media.kind === "iframe" ? (
+                        <iframe
+                          src={media.src}
+                          title={ph.caption || "Video"}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                          className="w-full h-full border-0"
+                        />
+                      ) : (
+                        <button type="button" onClick={() => setLightbox(ph)} className="w-full h-full">
+                          <img src={media.src} alt={ph.caption || ""} className="w-full h-full object-cover hover:scale-105 transition duration-300" />
                         </button>
                       )}
+                      {media.isVideo && (
+                        <span className="absolute top-2 right-2 bg-black/70 text-white text-[10px] font-bold px-2 py-0.5 rounded-full pointer-events-none">
+                          🎥 {t("فيديو", "Video")}
+                        </span>
+                      )}
                     </div>
-                  </figcaption>
-                </figure>
-              ))}
+                    <figcaption className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                      <div>
+                        {ph.caption && <p className="text-xs font-body font-bold">{ph.caption}</p>}
+                        <p className="text-[10px] opacity-55">{ph.authorName}</p>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <ReactionBar
+                          reactions={ph.reactions}
+                          reactionNames={ph.reactionNames}
+                          emojis={["❤️", "🔥", "👏"]}
+                          currentUserId={user?.uid}
+                          onToggle={(em) => toggleReaction(ph, em)}
+                          compact
+                        />
+                        <div className="flex items-center gap-2 shrink-0">
+                          {media.isVideo && (
+                            <button type="button" onClick={() => setLightbox(ph)} className="text-[10px] text-teal-900 dark:text-gold-400 font-bold">
+                              ⛶ {t("تكبير", "Expand")}
+                            </button>
+                          )}
+                          {(ph.authorId === user?.uid || canManageAlbums) && (
+                            <button onClick={() => confirm(t("حذف العنصر؟", "Delete item?")) && deleteDoc(doc(db, "memoryPhotos", ph.id))} className="text-[10px] text-bad font-bold">
+                              {t("حذف", "Del")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </figcaption>
+                  </figure>
+                );
+              })}
             </div>
           )}
         </>
       )}
 
-      {lightbox && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setLightbox(null)}>
-          <div className="max-w-3xl w-full space-y-3 text-center" onClick={(e) => e.stopPropagation()}>
-            <img src={lightbox.imageUrl} alt="" className="max-h-[80vh] mx-auto rounded-xl object-contain" />
-            {lightbox.caption && <p className="text-white text-sm font-body">{lightbox.caption}</p>}
-            <button onClick={() => setLightbox(null)} className="bg-white/20 text-white px-4 py-1.5 rounded-xl text-xs font-bold">
-              {t("إغلاق ✕", "Close ✕")}
-            </button>
+      {lightbox && (() => {
+        const media = parseMediaSource(lightbox.imageUrl, lightbox.mediaType);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4" onClick={() => setLightbox(null)}>
+            <div className="max-w-4xl w-full space-y-3 text-center" onClick={(e) => e.stopPropagation()}>
+              {media.kind === "video" ? (
+                <video src={media.src} controls autoPlay playsInline className="max-h-[80vh] w-full mx-auto rounded-xl bg-black" />
+              ) : media.kind === "iframe" ? (
+                <div className="aspect-video w-full rounded-xl overflow-hidden bg-black">
+                  <iframe
+                    src={media.src}
+                    title={lightbox.caption || "Video"}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    className="w-full h-full border-0"
+                  />
+                </div>
+              ) : (
+                <img src={media.src} alt="" className="max-h-[80vh] mx-auto rounded-xl object-contain" />
+              )}
+              {lightbox.caption && <p className="text-white text-sm font-body">{lightbox.caption}</p>}
+              <button onClick={() => setLightbox(null)} className="bg-white/20 text-white px-4 py-1.5 rounded-xl text-xs font-bold">
+                {t("إغلاق ✕", "Close ✕")}
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {showAlbumForm && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowAlbumForm(false)}>
@@ -232,13 +338,58 @@ export default function Memories({ embedded = false }) {
 
       {showPhotoForm && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowPhotoForm(false)}>
-          <form onSubmit={addPhoto} className="card max-w-md w-full p-6 space-y-3" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">{t(`إضافة صورة إلى "${currentAlbum?.title}"`, "Add Photo")}</h3>
-            <input type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-xs w-full" />
-            <input type="url" dir="ltr" value={pForm.externalUrl} onChange={(e) => setPForm({ ...pForm, externalUrl: e.target.value })} placeholder={t("أو رابط صورة خارجي (https://...)", "Or image URL")} className="field-input text-xs" />
-            <input value={pForm.caption} onChange={(e) => setPForm({ ...pForm, caption: e.target.value })} placeholder={t("تعليق على الصورة (اختياري)", "Caption (optional)")} className="field-input text-xs" />
-            <div className="flex gap-2">
-              <button disabled={saving} className="flex-1 bg-teal-900 text-sand-50 py-2.5 rounded-xl font-bold text-sm">{saving ? t("جاري الرفع...", "Uploading...") : t("حفظ الصورة", "Save Photo")}</button>
+          <form onSubmit={addMedia} className="card max-w-md w-full p-6 space-y-3 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
+              {t(`إضافة صور أو فيديو إلى "${currentAlbum?.title}"`, "Add Photos or Video")}
+            </h3>
+            <div>
+              <label className="field-label">{t("اختر صورة/صور أو فيديو من جهازك (أندرويد / آيفون / لاب)", "Pick photos or video from your device")}</label>
+              <input
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                onChange={handleFilePick}
+                className="text-xs w-full"
+              />
+              {files.length > 0 && (
+                <div className="mt-2 space-y-1 text-[11px] text-teal-900 dark:text-gold-400">
+                  {files.map((f, i) => (
+                    <p key={i}>
+                      {detectFileType(f.name, f.type) === "video" ? "🎥" : "📸"} {f.name} ({f.size > 1024 * 1024 ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(f.size / 1024)} KB`})
+                    </p>
+                  ))}
+                </div>
+              )}
+              {hasLargeVideoSelected && (
+                <p className="mt-2 text-[11px] bg-gold-500/15 border border-gold-500/40 text-teal-950 dark:text-gold-400 rounded-xl p-2.5 leading-5">
+                  {t(
+                    "⚠️ الفيديو ده أكبر من 650KB — على خطة Firebase المجانية (بدون Storage) ارفعه على Google Drive أو YouTube (غير مدرج) وحط رابطه بالأسفل وهيتعرض جوه الألبوم مباشرة!",
+                    "⚠️ This video exceeds the 650KB free Firestore limit. Upload it to Google Drive or unlisted YouTube and paste the link below — it will play inline!"
+                  )}
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="field-label">{t("أو رابط فيديو YouTube / Google Drive أو صورة", "Or YouTube / Google Drive / Image URL")}</label>
+              <input
+                type="url"
+                dir="ltr"
+                value={pForm.externalUrl}
+                onChange={(e) => setPForm({ ...pForm, externalUrl: e.target.value })}
+                placeholder="https://youtube.com/... أو https://drive.google.com/..."
+                className="field-input text-xs"
+              />
+            </div>
+            <input
+              value={pForm.caption}
+              onChange={(e) => setPForm({ ...pForm, caption: e.target.value })}
+              placeholder={t("تعليق / وصف (اختياري)", "Caption (optional)")}
+              className="field-input text-xs"
+            />
+            <div className="flex gap-2 pt-1">
+              <button disabled={saving} className="flex-1 bg-teal-900 text-sand-50 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50">
+                {saving ? t("جاري الرفع...", "Uploading...") : t("حفظ في الألبوم", "Save to Album")}
+              </button>
               <button type="button" onClick={() => setShowPhotoForm(false)} className="px-4 border rounded-xl text-sm">{t("إلغاء", "Cancel")}</button>
             </div>
           </form>
