@@ -447,6 +447,7 @@ function DevotionalShareBar({ item, t }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("link"); // "link" | "text"
   const [statusMsg, setStatusMsg] = useState("");
+  const previewRef = useState(() => ({ current: null }))[0];
 
   const origin =
     typeof window !== "undefined"
@@ -486,47 +487,57 @@ function DevotionalShareBar({ item, t }) {
 
   const flash = (msg) => {
     setStatusMsg(msg);
-    setTimeout(() => setStatusMsg(""), 2500);
+    setTimeout(() => setStatusMsg(""), 3000);
+  };
+
+  // نسخ متزامن متوافق 100% مع iPhone Safari و PWA و Android
+  const syncCopyFallback = (content) => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = content;
+      ta.setAttribute("readonly", "");
+      ta.contentEditable = "true";
+      ta.readOnly = false;
+      ta.style.position = "fixed";
+      ta.style.top = "0";
+      ta.style.left = "-9999px";
+      ta.style.fontSize = "16px";
+      document.body.appendChild(ta);
+      const range = document.createRange();
+      range.selectNodeContents(ta);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      ta.focus();
+      ta.setSelectionRange(0, content.length);
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
   };
 
   const copyText = async (content, msg) => {
-    try {
-      await navigator.clipboard.writeText(content);
+    // نجرب النسخ المتزامن أولاً لأنه الأنجح على iOS Safari
+    if (syncCopyFallback(content)) {
       flash(msg);
-    } catch {
-      // بديل قديم للمتصفحات الداخلية على الآيفون
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = content;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
+      return true;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(content);
         flash(msg);
-      } catch {
-        flash(t("اضغط مطولاً لنسخ الرابط", "Long-press to copy"));
+        return true;
       }
-    }
-  };
-
-  const handleWhatsApp = () => {
-    if (mode === "text" && isLong) {
-      copyText(fullText, t("النص طويل — تم نسخ التأمل كامل لو حبيت تلصقه!", "Long text — full text copied to clipboard!"));
-    }
-    window.open(waUrl, "_blank", "noopener,noreferrer");
-  };
-
-  const handleFacebook = () => {
-    copyText(
-      mode === "link" ? shareUrl : fullText,
-      mode === "link"
-        ? t("تم نسخ رابط التأمل — الصقه في فيسبوك", "Link copied — paste in Facebook")
-        : t("تم نسخ نص التأمل — الصقه في بوست فيسبوك", "Text copied — paste in Facebook post")
-    );
-    window.open(fbUrl, "_blank", "noopener,noreferrer");
+    } catch {}
+    // لو متصفح الآيفون منع النسخ البرمجي نحدد النص للمستخدم مباشرة
+    try {
+      previewRef.current?.focus();
+      previewRef.current?.select();
+    } catch {}
+    flash(t("تم تحديد النص — اضغط Copy / نسخ 👆", "Text selected — tap Copy 👆"));
+    return false;
   };
 
   const handleNativeShare = async () => {
@@ -538,6 +549,8 @@ function DevotionalShareBar({ item, t }) {
       }
     } catch {}
   };
+
+  const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   return (
     <>
@@ -585,9 +598,15 @@ function DevotionalShareBar({ item, t }) {
               </button>
             </div>
 
-            <div className="bg-sand-50 dark:bg-white/5 border border-ink/10 dark:border-white/10 rounded-xl p-3 text-[11px] font-body leading-5 opacity-85 max-h-28 overflow-y-auto whitespace-pre-wrap">
-              {mode === "link" ? shareUrl : fullText}
-            </div>
+            {/* textarea قابل للتحديد اليدوي كبديل مضمون على الآيفون */}
+            <textarea
+              ref={(el) => { previewRef.current = el; }}
+              readOnly
+              rows={mode === "link" ? 2 : 4}
+              value={currentCopyContent}
+              onFocus={(e) => e.target.select()}
+              className="w-full bg-sand-50 dark:bg-white/5 border border-ink/10 dark:border-white/10 rounded-xl p-2.5 text-xs font-body leading-5 opacity-90 resize-none"
+            />
 
             {mode === "link" && (
               <p className="text-[10px] opacity-65 leading-4">
@@ -600,21 +619,30 @@ function DevotionalShareBar({ item, t }) {
               </p>
             )}
 
+            {/* روابط <a> حقيقية حتى لا يحظرها Safari على الآيفون */}
             <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={handleWhatsApp}
-                className="py-2.5 rounded-xl text-xs font-body font-bold bg-[#25D366] text-white shadow hover:opacity-90"
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  if (mode === "text" && isLong) syncCopyFallback(fullText);
+                }}
+                className="py-2.5 rounded-xl text-xs font-body font-bold bg-[#25D366] text-white shadow hover:opacity-90 text-center block"
               >
                 💬 {t("واتساب", "WhatsApp")}
-              </button>
-              <button
-                type="button"
-                onClick={handleFacebook}
-                className="py-2.5 rounded-xl text-xs font-body font-bold bg-[#1877F2] text-white shadow hover:opacity-90"
+              </a>
+              <a
+                href={fbUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  syncCopyFallback(currentCopyContent);
+                }}
+                className="py-2.5 rounded-xl text-xs font-body font-bold bg-[#1877F2] text-white shadow hover:opacity-90 text-center block"
               >
                 f {t("فيسبوك", "Facebook")}
-              </button>
+              </a>
             </div>
 
             <div className="flex gap-2">
@@ -625,13 +653,13 @@ function DevotionalShareBar({ item, t }) {
               >
                 📋 {mode === "link" ? t("نسخ الرابط", "Copy Link") : t("نسخ النص كامل", "Copy Full Text")}
               </button>
-              {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+              {canNativeShare && (
                 <button
                   type="button"
                   onClick={handleNativeShare}
                   className="flex-1 py-2 rounded-xl text-xs font-body font-bold bg-teal-900 text-sand-50"
                 >
-                  📲 {t("تطبيقات أخرى", "More Apps")}
+                  📲 {t("مشاركة الهاتف", "Share Sheet")}
                 </button>
               )}
             </div>
