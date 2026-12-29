@@ -285,8 +285,8 @@ export default function Devotionals({ embedded = false }) {
                       </div>
                     )}
                     <div className="min-w-0">
-                      <h3 className="font-display font-bold text-base sm:text-lg text-teal-950 dark:text-gold-400">{it.title}</h3>
-                      <p className="text-[11px] font-body opacity-60">
+                      <h3 className="font-display font-bold text-base sm:text-lg text-teal-900 dark:text-[#F0B4BC]">{it.title}</h3>
+                      <p className="text-[11px] font-body text-teal-900/65 dark:text-[#E8BDC3]/70">
                         {it.authorName} · {formatArabicDate(it.createdAt, lang)}
                         {it.updatedAt && <span className="mr-1 opacity-80"> · {t("(تم التعديل)", "(edited)")}</span>}
                       </p>
@@ -308,13 +308,13 @@ export default function Devotionals({ embedded = false }) {
                 </div>
 
                 {it.verse && (
-                  <blockquote className="bg-gold-500/10 border border-gold-500/30 rounded-xl px-4 py-3 font-body font-bold text-sm text-teal-950 dark:text-gold-400 leading-7">
+                  <blockquote className="bg-teal-900/5 dark:bg-white/5 border border-teal-800/20 dark:border-[#F0B4BC]/25 rounded-xl px-4 py-3 font-body font-bold text-sm text-teal-900 dark:text-[#F2C2C8] leading-7">
                     « <MentionText text={it.verse} /> »
                   </blockquote>
                 )}
 
                 {it.body && (
-                  <p className="font-body text-sm sm:text-base whitespace-pre-wrap leading-8 opacity-90">
+                  <p className="font-body font-medium text-sm sm:text-base whitespace-pre-wrap leading-8 text-teal-800 dark:text-[#E8BDC3]">
                     <MentionText text={it.body} />
                   </p>
                 )}
