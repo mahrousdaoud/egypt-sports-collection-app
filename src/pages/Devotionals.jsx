@@ -20,11 +20,42 @@ export default function Devotionals({ embedded = false }) {
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [removeAttachment, setRemoveAttachment] = useState(false);
   const [saving, setSaving] = useState(false);
   const [file, setFile] = useState(null);
   const [form, setForm] = useState({ title: "", verse: "", body: "", externalLink: "" });
 
   const canPost = isDevotionalAdmin || isSuperAdmin;
+
+  const openCreate = () => {
+    setEditing(null);
+    setRemoveAttachment(false);
+    setFile(null);
+    setForm({ title: "", verse: "", body: "", externalLink: "" });
+    setShowForm(true);
+  };
+
+  const openEdit = (it) => {
+    setEditing(it);
+    setRemoveAttachment(false);
+    setFile(null);
+    setForm({
+      title: it.title || "",
+      verse: it.verse || "",
+      body: it.body || "",
+      externalLink: it.fileUrl && !it.fileUrl.startsWith("data:") ? it.fileUrl : "",
+    });
+    setShowForm(true);
+  };
+
+  const closeModal = () => {
+    setShowForm(false);
+    setEditing(null);
+    setRemoveAttachment(false);
+    setFile(null);
+    setForm({ title: "", verse: "", body: "", externalLink: "" });
+  };
 
   useEffect(() => {
     const q = query(collection(db, "devotionals"), orderBy("createdAt", "desc"));
@@ -33,10 +64,70 @@ export default function Devotionals({ embedded = false }) {
 
   const publish = async (e) => {
     e.preventDefault();
-    if (!form.body.trim() && !form.title.trim() && !file && !form.externalLink.trim()) return;
+    if (!form.body.trim() && !form.title.trim() && !file && !form.externalLink.trim() && !(editing && !removeAttachment && (editing.imageUrl || editing.fileUrl))) return;
     setSaving(true);
     try {
-      let mediaUrl = form.externalLink.trim();
+      const titleText = form.title.trim() || t("تأمل جديد", "New Reflection");
+      const extLink = form.externalLink.trim();
+
+      if (editing) {
+        let imageUrl = removeAttachment ? "" : (editing.imageUrl || "");
+        let fileUrl = removeAttachment ? "" : (editing.fileUrl || "");
+        let fileName = removeAttachment ? "" : (editing.fileName || "");
+
+        if (file) {
+          const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const uploaded = await smartUploadFile(file, `devotionals/${Date.now()}_${safe}`);
+          imageUrl = uploaded.isImage ? uploaded.url : "";
+          fileUrl = !uploaded.isImage ? uploaded.url : "";
+          fileName = !uploaded.isImage ? uploaded.fileName : "";
+        } else if (extLink && extLink !== (editing.fileUrl || "")) {
+          imageUrl = "";
+          fileUrl = extLink;
+          fileName = t("فتح الرابط المرفق", "Open link");
+        } else if (!extLink && editing.fileUrl && !editing.fileUrl.startsWith("data:") && !removeAttachment) {
+          // المستخدم مسح الرابط الخارجي أثناء التعديل
+          fileUrl = "";
+          fileName = "";
+        }
+
+        const prevCombined = `${editing.title || ""} ${editing.verse || ""} ${editing.body || ""}`;
+        const nextCombined = `${titleText} ${form.verse} ${form.body}`;
+
+        await updateDoc(doc(db, "devotionals", editing.id), {
+          title: titleText,
+          verse: form.verse.trim(),
+          body: form.body.trim(),
+          imageUrl,
+          fileUrl,
+          fileName,
+          updatedAt: serverTimestamp(),
+          updatedBy: profile?.name || user?.displayName || "",
+        });
+
+        // إشعار فقط لو تمت إضافة منشن جديد لشخص ما أثناء التعديل
+        if (nextCombined !== prevCombined && (nextCombined.includes("@") || nextCombined.includes("#"))) {
+          const onlyNewWords = nextCombined
+            .split(/\s+/)
+            .filter((w) => !prevCombined.includes(w))
+            .join(" ");
+          if (onlyNewWords) {
+            await notifyMentions({
+              text: onlyNewWords,
+              authorId: user?.uid || "",
+              authorName: profile?.name || user?.displayName || "فريق التأمل",
+              contextTitle: `تأمل (معدّل): ${titleText}`,
+              link: "/devotionals",
+              skipAll: true,
+            });
+          }
+        }
+
+        closeModal();
+        return;
+      }
+
+      let mediaUrl = extLink;
       let mediaName = mediaUrl ? t("فتح الرابط المرفق", "Open link") : "";
       let isImage = false;
 
@@ -48,7 +139,6 @@ export default function Devotionals({ embedded = false }) {
         isImage = uploaded.isImage;
       }
 
-      const titleText = form.title.trim() || t("تأمل جديد", "New Reflection");
       await addDoc(collection(db, "devotionals"), {
         title: titleText,
         verse: form.verse.trim(),
@@ -82,9 +172,7 @@ export default function Devotionals({ embedded = false }) {
         skipAll: true,
       });
 
-      setForm({ title: "", verse: "", body: "", externalLink: "" });
-      setFile(null);
-      setShowForm(false);
+      closeModal();
     } catch (err) {
       alert(err.message);
     } finally {
@@ -133,7 +221,7 @@ export default function Devotionals({ embedded = false }) {
         </div>
         {canPost && (
           <button
-            onClick={() => setShowForm(true)}
+            onClick={openCreate}
             className="bg-gold-500 hover:bg-gold-600 text-teal-950 px-4 py-2.5 rounded-xl font-body text-xs font-bold shadow whitespace-nowrap"
           >
             + {t("كتابة تأمل جديد", "Write Reflection")}
@@ -178,13 +266,22 @@ export default function Devotionals({ embedded = false }) {
                       <h3 className="font-display font-bold text-base sm:text-lg text-teal-950 dark:text-gold-400">{it.title}</h3>
                       <p className="text-[11px] font-body opacity-60">
                         {it.authorName} · {formatArabicDate(it.createdAt, lang)}
+                        {it.updatedAt && <span className="mr-1 opacity-80"> · {t("(تم التعديل)", "(edited)")}</span>}
                       </p>
                     </div>
                   </div>
                   {canPost && (
-                    <button onClick={() => remove(it)} className="text-bad text-xs font-bold shrink-0">
-                      {t("حذف", "Delete")}
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => openEdit(it)}
+                        className="text-teal-900 dark:text-gold-400 text-xs font-bold bg-teal-900/10 dark:bg-white/10 px-2.5 py-1 rounded-lg hover:opacity-80"
+                      >
+                        ✏️ {t("تعديل", "Edit")}
+                      </button>
+                      <button onClick={() => remove(it)} className="text-bad text-xs font-bold">
+                        {t("حذف", "Delete")}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -242,10 +339,10 @@ export default function Devotionals({ embedded = false }) {
       )}
 
       {showForm && canPost && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closeModal}>
           <form onSubmit={publish} className="card max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
-              📖 {t("كتابة تأمل جديد (يصل لجميع الأعضاء)", "Write New Reflection")}
+              {editing ? `✏️ ${t("تعديل التأمل", "Edit Reflection")}` : `📖 ${t("كتابة تأمل جديد (يصل لجميع الأعضاء)", "Write New Reflection")}`}
             </h3>
             <div>
               <label className="field-label">{t("عنوان التأمل", "Title")}</label>
@@ -268,8 +365,28 @@ export default function Devotionals({ embedded = false }) {
               />
             </div>
             <div>
-              <label className="field-label">{t("صورة أو ملف مرفق (اختياري)", "Image or file (optional)")}</label>
-              <input type="file" accept="image/*,.pdf,.doc,.docx" onChange={(e) => setFile(e.target.files?.[0] || null)} className="text-xs font-body w-full" />
+              <label className="field-label">
+                {editing ? t("تغيير الصورة أو الملف المرفق (اختياري)", "Replace image or file (optional)") : t("صورة أو ملف مرفق (اختياري)", "Image or file (optional)")}
+              </label>
+              {editing && (editing.imageUrl || editing.fileUrl) && !file && (
+                <div className="mb-2 flex items-center justify-between gap-2 bg-sand-50 dark:bg-white/5 border border-ink/10 dark:border-white/10 rounded-xl px-3 py-2 text-xs">
+                  <span className="truncate opacity-80">
+                    {removeAttachment
+                      ? t("سيتم حذف المرفق عند الحفظ", "Attachment will be removed on save")
+                      : editing.imageUrl
+                        ? t("🖼️ توجد صورة مرفقة حالياً", "🖼️ Current image attached")
+                        : `📎 ${editing.fileName || t("يوجد ملف مرفق حالياً", "Current file attached")}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRemoveAttachment((r) => !r)}
+                    className={`font-bold shrink-0 ${removeAttachment ? "text-teal-900 dark:text-gold-400" : "text-bad"}`}
+                  >
+                    {removeAttachment ? t("تراجع", "Keep") : t("إزالة", "Remove")}
+                  </button>
+                </div>
+              )}
+              <input type="file" accept="image/*,.pdf,.doc,.docx" onChange={(e) => { setFile(e.target.files?.[0] || null); setRemoveAttachment(false); }} className="text-xs font-body w-full" />
               {file && <p className="text-xs text-teal-900 dark:text-gold-400 mt-1">📎 {file.name}</p>}
             </div>
             <div>
@@ -278,9 +395,13 @@ export default function Devotionals({ embedded = false }) {
             </div>
             <div className="flex gap-2">
               <button disabled={saving} className="flex-1 bg-gold-500 text-teal-950 py-2.5 rounded-xl font-body font-bold text-sm">
-                {saving ? t("جاري النشر...", "Publishing...") : t("نشر للجميع وإرسال إشعار", "Publish to Everyone")}
+                {saving
+                  ? t("جاري الحفظ...", "Saving...")
+                  : editing
+                    ? t("حفظ التعديلات", "Save Changes")
+                    : t("نشر للجميع وإرسال إشعار", "Publish to Everyone")}
               </button>
-              <button type="button" onClick={() => setShowForm(false)} className="px-4 border border-ink/15 dark:border-white/15 rounded-xl font-body text-sm">
+              <button type="button" onClick={closeModal} className="px-4 border border-ink/15 dark:border-white/15 rounded-xl font-body text-sm">
                 {t("إلغاء", "Cancel")}
               </button>
             </div>
