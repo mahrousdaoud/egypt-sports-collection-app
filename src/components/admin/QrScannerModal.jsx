@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useSettings } from "../context/AppSettingsContext";
+import { useSettings } from "../../context/AppSettingsContext";
 
 /**
  * ماسح QR Code مجاني باستخدام BarcodeDetector المدمج في المتصفح (Android Chrome / Edge)
