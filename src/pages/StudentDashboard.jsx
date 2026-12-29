@@ -9,8 +9,17 @@ import Leaders from "./Leaders";
 import Warehouse from "./Warehouse";
 import Reports from "./Reports";
 import Devotionals from "./Devotionals";
+import PrayerWall from "./PrayerWall";
+import Tournaments from "./Tournaments";
+import DrillsLibrary from "./DrillsLibrary";
+import Memories from "./Memories";
+import WeeklyQuiz from "./WeeklyQuiz";
 import CommunityGroup from "../components/CommunityGroup";
 import MentionText from "../components/MentionText";
+import DailyVerseCard from "../components/DailyVerseCard";
+import MeetingTasks from "../components/MeetingTasks";
+import CertificateModal from "../components/CertificateModal";
+import { computeAttendanceStreak, getMapsUrl } from "../lib/dailyVerses";
 import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
 import {
@@ -61,6 +70,7 @@ export default function StudentDashboard() {
   const [excuses, setExcuses] = useState([]);
   const [showIdCard, setShowIdCard] = useState(false);
   const [showEditProfile, setShowEditProfile] = useState(false);
+  const [showCertModal, setShowCertModal] = useState(false);
   const [updatingAvatar, setUpdatingAvatar] = useState(false);
 
   // أعياد الميلاد العامة (الاسم والفريق والصورة والشهر واليوم فقط — بدون أي بيانات خاصة)
@@ -73,8 +83,13 @@ export default function StudentDashboard() {
   const TABS = [
     ["home", t("الرئيسية", "Home"), "🏠"],
     ["devotionals", t("التأمل", "Reflections"), "📖"],
+    ["prayers", t("الصلاة", "Prayers"), "🙏"],
+    ["tournaments", t("البطولات", "Leagues"), "🏆"],
+    ["drills", t("الألعاب", "Drills"), "⚽"],
+    ["memories", t("الذكريات", "Photos"), "📸"],
+    ["quiz", t("المسابقة", "Quiz"), "🧠"],
     ["meetings", t("اللقاءات وأحداثنا", "Events"), "📅"],
-    ["attendance", t("حضوري ونقاطي", "Points"), "🏆"],
+    ["attendance", t("حضوري ونقاطي", "Points"), "📊"],
     ["community", t("المجموعة", "Group"), "💬"],
     ["reports", t("التقارير", "Reports"), "📑"],
     ["leaders", t("القادة", "Leaders"), "⭐"],
@@ -188,6 +203,7 @@ export default function StudentDashboard() {
     [attendance, meetingsMap, selectedYear, monthFilterVal]
   );
   const allTimeStats = useMemo(() => computeAttendanceStats(attendance, meetingsMap, null, null), [attendance, meetingsMap]);
+  const attendanceStreak = useMemo(() => computeAttendanceStreak(attendance, meetingsMap), [attendance, meetingsMap]);
 
   const birthdayToday = isBirthdayToday(profile?.birthDate);
   const daysToBirthday = daysUntilBirthday(profile?.birthDate);
@@ -412,6 +428,34 @@ export default function StudentDashboard() {
         {/* ====== TAB: HOME ====== */}
         {activeTab === "home" && (
           <div className="space-y-5">
+            <DailyVerseCard streak={attendanceStreak} />
+
+            {/* وصول سريع لأقسام الخدمة التفاعلية */}
+            <section className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {[
+                ["prayers", "🙏", t("طلبات الصلاة", "Prayers")],
+                ["tournaments", "🏆", t("البطولات", "Leagues")],
+                ["drills", "⚽", t("الألعاب", "Drills")],
+                ["memories", "📸", t("الذكريات", "Photos")],
+                ["quiz", "🧠", t("المسابقة", "Quiz")],
+                ["devotionals", "📖", t("التأمل", "Reflect")],
+                ["attendance", "📊", t("حضوري", "Points")],
+                ["reports", "📑", t("التقارير", "Reports")],
+                ["leaders", "⭐", t("القادة", "Leaders")],
+                ["warehouse", "📦", t("المخزن", "Store")],
+              ].map(([key, icon, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveTab(key)}
+                  className="card py-3 px-2 flex flex-col items-center gap-1 hover:border-gold-500 transition text-center"
+                >
+                  <span className="text-xl leading-none">{icon}</span>
+                  <span className="text-[11px] font-body font-bold text-teal-950 dark:text-gold-400 truncate w-full">{label}</span>
+                </button>
+              ))}
+            </section>
+
             {/* أعياد ميلاد اليوم لإرسال تهنئة خاصة */}
             {publicBirthdays.length > 0 && (
               <section className="card p-5 border border-gold-500/40 bg-gold-500/5 space-y-3">
@@ -573,7 +617,14 @@ export default function StudentDashboard() {
                           <p className="font-bold text-sm">{ev.title}</p>
                           {attended && <span className="text-[11px] bg-good/15 text-good font-bold px-2 py-0.5 rounded-full whitespace-nowrap">✓ {t("حضرت", "Joined")}</span>}
                         </div>
-                        <p className="text-xs opacity-60 mt-1">📍 {ev.location || "—"} · {formatArabicDate(ev.date, lang)}</p>
+                        <div className="flex items-center justify-between gap-2 mt-1">
+                          <p className="text-xs opacity-60">📍 {ev.location || "—"} · {formatArabicDate(ev.date, lang)}</p>
+                          {ev.location && (
+                            <a href={getMapsUrl(ev.location)} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-teal-900 dark:text-gold-400 underline whitespace-nowrap">
+                              🗺️ {t("خريطة", "Map")}
+                            </a>
+                          )}
+                        </div>
                         {ev.notes && <p className="text-xs opacity-75 mt-1"><MentionText text={ev.notes} /></p>}
                       </div>
                     );
@@ -679,6 +730,21 @@ export default function StudentDashboard() {
         {/* ====== TAB: DEVOTIONALS ====== */}
         {activeTab === "devotionals" && <Devotionals embedded />}
 
+        {/* ====== TAB: PRAYER WALL ====== */}
+        {activeTab === "prayers" && <PrayerWall embedded />}
+
+        {/* ====== TAB: TOURNAMENTS ====== */}
+        {activeTab === "tournaments" && <Tournaments embedded />}
+
+        {/* ====== TAB: DRILLS LIBRARY ====== */}
+        {activeTab === "drills" && <DrillsLibrary embedded />}
+
+        {/* ====== TAB: MEMORIES ALBUM ====== */}
+        {activeTab === "memories" && <Memories embedded />}
+
+        {/* ====== TAB: WEEKLY QUIZ ====== */}
+        {activeTab === "quiz" && <WeeklyQuiz embedded />}
+
         {/* ====== TAB: REPORTS ====== */}
         {activeTab === "reports" && <Reports embedded />}
 
@@ -692,9 +758,14 @@ export default function StudentDashboard() {
         {activeTab === "profile" && (
           <div className="space-y-5">
             <section className="card p-5">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">{t("بياناتي الشخصية", "My Profile")}</h2>
-                <button onClick={() => setShowEditProfile(true)} className="text-xs font-bold bg-sand-100 dark:bg-white/10 px-3 py-1.5 rounded-lg">✏️ {t("تعديل", "Edit")}</button>
+                <div className="flex gap-2">
+                  <button onClick={() => setShowCertModal(true)} className="text-xs font-bold bg-gold-500 text-teal-950 px-3 py-1.5 rounded-lg shadow-sm">
+                    🏅 {t("شهادتي", "Certificate")}
+                  </button>
+                  <button onClick={() => setShowEditProfile(true)} className="text-xs font-bold bg-sand-100 dark:bg-white/10 px-3 py-1.5 rounded-lg">✏️ {t("تعديل", "Edit")}</button>
+                </div>
               </div>
               <div className="divide-y divide-ink/5 dark:divide-white/10 text-sm font-body">
                 <ProfileRow label={t("الاسم", "Name")} value={profile?.name} />
@@ -734,8 +805,8 @@ export default function StudentDashboard() {
       </div>
 
       {/* شريط تنقل سفلي للموبايل */}
-      <nav className="sm:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-[#1E1417] border-t border-teal-900/10 dark:border-white/10 shadow-2xl z-30 flex items-center justify-around py-1.5 px-1 overflow-x-auto">
-        {TABS.map(([key, label, icon]) => (
+      <nav className="sm:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-[#1E1417] border-t border-teal-900/10 dark:border-white/10 shadow-2xl z-30 flex items-center justify-around py-1.5 px-1">
+        {TABS.filter(([key]) => ["home", "devotionals", "prayers", "meetings", "community", "profile"].includes(key)).map(([key, label, icon]) => (
           <button
             key={key}
             onClick={() => setActiveTab(key)}
@@ -748,6 +819,17 @@ export default function StudentDashboard() {
           </button>
         ))}
       </nav>
+
+      {/* شهادة الشكر والتقدير القابلة للتحميل */}
+      <CertificateModal
+        open={showCertModal}
+        onClose={() => setShowCertModal(false)}
+        memberName={profile?.name || ""}
+        teamName={profile?.teamName || ""}
+        year={selectedYear}
+        presentCount={yearStats.presentCount ?? yearStats.present?.length ?? 0}
+        points={yearStats.points ?? 0}
+      />
 
       {/* نافذة إرسال تهنئة عيد ميلاد خاصة */}
       {wishTarget && (
@@ -900,7 +982,14 @@ function MeetingList({ items, availability, onAvailability, onExcuse, event = fa
             <div className="flex justify-between gap-3">
               <div>
                 <p className="font-semibold text-sm">{m.title}</p>
-                <p className="text-xs opacity-60">📍 {m.location || "—"}</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-xs opacity-60">📍 {m.location || "—"}</p>
+                  {m.location && (
+                    <a href={getMapsUrl(m.location)} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-teal-900 dark:text-gold-400 underline">
+                      🗺️ {t("فتح الخريطة", "Maps")}
+                    </a>
+                  )}
+                </div>
                 {m.notes && <p className="text-xs opacity-60"><MentionText text={m.notes} /></p>}
                 {m.attachmentURL && (
                   <a
@@ -926,6 +1015,7 @@ function MeetingList({ items, availability, onAvailability, onExcuse, event = fa
                 {t("أعتذر", "Excuse")}
               </button>
             </div>
+            <MeetingTasks meetingId={m.id} meetingTitle={m.title} />
           </li>
         );
       })}

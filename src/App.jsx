@@ -11,6 +11,11 @@ import Leaders from "./pages/Leaders";
 import Warehouse from "./pages/Warehouse";
 import Reports from "./pages/Reports";
 import Devotionals from "./pages/Devotionals";
+import PrayerWall from "./pages/PrayerWall";
+import Tournaments from "./pages/Tournaments";
+import DrillsLibrary from "./pages/DrillsLibrary";
+import Memories from "./pages/Memories";
+import WeeklyQuiz from "./pages/WeeklyQuiz";
 
 function BlockedScreen() {
   const { signOut } = useAuth();
@@ -99,6 +104,11 @@ function Gate() {
       <Route path="/warehouse" element={<Warehouse />} />
       <Route path="/reports" element={<Reports />} />
       <Route path="/devotionals" element={<Devotionals />} />
+      <Route path="/prayers" element={<PrayerWall />} />
+      <Route path="/tournaments" element={<Tournaments />} />
+      <Route path="/drills" element={<DrillsLibrary />} />
+      <Route path="/memories" element={<Memories />} />
+      <Route path="/quiz" element={<WeeklyQuiz />} />
       <Route path="/" element={<StudentDashboard />} />
       <Route path="/admin" element={isAnyAdmin ? <AdminDashboard /> : <Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />

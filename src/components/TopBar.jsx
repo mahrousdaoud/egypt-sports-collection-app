@@ -27,6 +27,10 @@ function resolveNotifLink(n) {
   if (n.type === "join_approved") return "/?tab=home";
   if (n.type === "birthday") return "/?tab=home";
   if (n.type === "warehouse") return "/warehouse";
+  if (n.type === "prayer") return "/prayers";
+  if (n.type === "poll") return "/?tab=community";
+  if (n.type === "tournament") return "/tournaments";
+  if (n.type === "quiz") return "/quiz";
   if (n.type === "mention") return n.link || "/";
   return "/";
 }
@@ -289,7 +293,7 @@ export default function TopBar({ title }) {
                                 : "bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-sand-100"
                         }`}>
                           {n.type === "mention"
-                            ? (n.targetUserId ? t("📣 منشن لك", "📣 Mention") : t("📣 منشن للكل", "📣 @all"))
+                            ? (n.targetUserId ? t("📣 منشن لك", "📣 Mention") : t("📣 @all", "📣 @all"))
                             : n.targetUserId
                             ? t("📩 إشعار خاص لك", "📩 Private")
                             : n.targetTeamId === "super_admin"
@@ -298,7 +302,15 @@ export default function TopBar({ title }) {
                                 ? t("📑 تقرير جديد", "📑 Report")
                                 : n.type === "devotional"
                                   ? t("📖 تأمل جديد", "📖 Reflection")
-                                  : n.type === "birthday"
+                                  : n.type === "prayer"
+                                    ? t("🙏 طلبة صلاة", "🙏 Prayer")
+                                    : n.type === "poll"
+                                      ? t("📊 استطلاع رأي", "📊 Poll")
+                                      : n.type === "tournament"
+                                        ? t("🏆 بطولة ومباراة", "🏆 Tournament")
+                                        : n.type === "quiz"
+                                          ? t("🧠 مسابقة", "🧠 Quiz")
+                                          : n.type === "birthday"
                                   ? t("🎂 عيد ميلاد", "🎂 Birthday")
                                   : n.targetTeamId === "all"
                                     ? t("📢 عام للجميع", "📢 All")

@@ -13,6 +13,7 @@ import {
   getWhatsAppLink,
   isBirthdayToday,
 } from "../../lib/constants";
+import CertificateModal from "../CertificateModal";
 
 export default function StudentDetailModal({ student, onClose }) {
   const { isSuperAdmin, mergedTeams, mergedSchools } = useAuth();
@@ -31,6 +32,7 @@ export default function StudentDetailModal({ student, onClose }) {
   const [liveWarehouseAdmin, setLiveWarehouseAdmin] = useState(!!student?.warehouseAdmin);
   const [liveReportsAdmin, setLiveReportsAdmin] = useState(!!student?.reportsAdmin);
   const [liveDevotionalAdmin, setLiveDevotionalAdmin] = useState(!!student?.devotionalAdmin);
+  const [showCert, setShowCert] = useState(false);
 
   useEffect(() => {
     if (!student?.id) return;
@@ -275,7 +277,25 @@ export default function StudentDetailModal({ student, onClose }) {
           </div>
         )}
 
-        <button onClick={onClose} className="w-full bg-teal-900 text-sand-50 font-body font-semibold py-2.5 rounded-xl">{t("إغلاق", "Close")}</button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCert(true)}
+            className="flex-1 bg-gold-500 hover:bg-gold-600 text-teal-950 font-body font-bold py-2.5 rounded-xl text-sm"
+          >
+            🏅 {t("شهادة تقدير", "Certificate")}
+          </button>
+          <button onClick={onClose} className="flex-1 bg-teal-900 text-sand-50 font-body font-semibold py-2.5 rounded-xl">{t("إغلاق", "Close")}</button>
+        </div>
+        <CertificateModal
+          open={showCert}
+          onClose={() => setShowCert(false)}
+          memberName={student.name}
+          teamName={student.teamName}
+          year={currentYear}
+          presentCount={yearStats.presentCount ?? yearStats.present?.length ?? 0}
+          points={yearStats.points ?? 0}
+        />
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import ReactionBar from "./ReactionBar";
 import MentionInput from "./MentionInput";
 import MentionText from "./MentionText";
 import { hasAllMention, notifyMentions } from "../lib/mentions";
+import PollsSection from "./PollsSection";
 
 const EMOJIS = ["❤️", "👍", "🙏", "🔥"];
 
@@ -133,7 +134,9 @@ export default function CommunityGroup() {
   });
 
   return (
-    <section className="card p-5 space-y-5">
+    <div className="space-y-5">
+      <PollsSection />
+      <section className="card p-5 space-y-5">
       <div>
         <h2 className="font-display font-bold text-teal-950 dark:text-gold-400">
           💬 {t("مجموعة خدمة الرياضة بمصر", "Community Group")}
@@ -271,6 +274,7 @@ export default function CommunityGroup() {
         {!visiblePosts.length && <p className="text-sm opacity-45 text-center py-4">{t("لسه مفيش منشورات هنا.", "No posts yet.")}</p>}
       </div>
     </section>
+    </div>
   );
 }
 

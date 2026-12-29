@@ -197,15 +197,17 @@ export default function AdminMeetings({ type = "meeting" }) {
                 onClick={async () => {
                   if (!confirm("حذف؟ سيتم حذف جميع الاعتذارات وتأكيدات الحضور وسجل الحضور الخاص به تلقائياً.")) return;
                   try {
-                    const [exSnap, avSnap, attSnap] = await Promise.all([
+                    const [exSnap, avSnap, attSnap, taskSnap] = await Promise.all([
                       getDocs(query(collection(db, "excuses"), where("meetingId", "==", m.id))),
                       getDocs(query(collection(db, "availability"), where("eventId", "==", m.id))),
                       getDocs(query(collection(db, "attendanceRecords"), where("meetingId", "==", m.id))),
+                      getDocs(query(collection(db, "meetingTasks"), where("meetingId", "==", m.id))),
                     ]);
                     await Promise.all([
                       ...exSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
                       ...avSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
                       ...attSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+                      ...taskSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
                       deleteDoc(doc(db, "meetings", m.id)),
                     ]);
                   } catch (err) {

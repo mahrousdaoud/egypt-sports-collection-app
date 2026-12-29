@@ -314,5 +314,95 @@ service cloud.firestore {
         );
       allow delete: if isSuperAdmin() || isTeamAdminOf(resource.data.get('teamId', null));
     }
+
+    // ============ المميزات الروحية والرياضية والتنظيمية الجديدة ============
+
+    function isTeamLeader() {
+      return isSuperAdmin() || (profileExists() && myProfile().get('adminTeamIds', []).size() > 0);
+    }
+
+    function isTeamOrSchoolLeader() {
+      return isSuperAdmin() || (profileExists() && (myProfile().get('adminTeamIds', []).size() > 0 || myProfile().get('adminSchoolIds', []).size() > 0));
+    }
+
+    match /prayerRequests/{prayerId} {
+      allow read: if isNotBlocked();
+      allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
+      allow update: if isNotBlocked() &&
+        (
+          request.auth.uid == resource.data.get('authorId', '') ||
+          isSuperAdmin() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prayedBy'])
+        );
+      allow delete: if isNotBlocked() &&
+        (request.auth.uid == resource.data.get('authorId', '') || isSuperAdmin());
+    }
+
+    match /polls/{pollId} {
+      allow read: if isNotBlocked();
+      allow create: if isNotBlocked() && isTeamOrSchoolLeader();
+      allow update: if isNotBlocked() &&
+        (
+          request.auth.uid == resource.data.get('authorId', '') ||
+          isSuperAdmin() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+        );
+      allow delete: if isNotBlocked() &&
+        (request.auth.uid == resource.data.get('authorId', '') || isSuperAdmin());
+    }
+
+    match /meetingTasks/{taskId} {
+      allow read: if isNotBlocked();
+      allow create, delete: if isNotBlocked() && isTeamOrSchoolLeader();
+      allow update: if isNotBlocked() &&
+        (
+          isTeamOrSchoolLeader() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeId','assigneeName','assigneePhoto'])
+        );
+    }
+
+    match /tournaments/{tournamentId} {
+      allow read: if isNotBlocked();
+      allow write: if isNotBlocked() && isTeamLeader();
+    }
+
+    match /matches/{matchId} {
+      allow read: if isNotBlocked();
+      allow write: if isNotBlocked() && isTeamLeader();
+    }
+
+    match /drills/{drillId} {
+      allow read: if isNotBlocked();
+      allow write: if isNotBlocked() && isTeamOrSchoolLeader();
+    }
+
+    match /memoryAlbums/{albumId} {
+      allow read: if isNotBlocked();
+      allow write: if isNotBlocked() && isTeamLeader();
+    }
+
+    match /memoryPhotos/{photoId} {
+      allow read: if isNotBlocked();
+      allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
+      allow update: if isNotBlocked() &&
+        (
+          request.auth.uid == resource.data.get('authorId', '') ||
+          isTeamLeader() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames'])
+        );
+      allow delete: if isNotBlocked() &&
+        (request.auth.uid == resource.data.get('authorId', '') || isTeamLeader());
+    }
+
+    match /quizzes/{quizId} {
+      allow read: if isNotBlocked();
+      allow write: if isNotBlocked() && isTeamLeader();
+    }
+
+    match /quizAnswers/{answerId} {
+      allow read: if isNotBlocked();
+      allow create: if isNotBlocked() && request.resource.data.get('userId', '') == request.auth.uid;
+      allow update, delete: if isSuperAdmin();
+    }
   }
 }
