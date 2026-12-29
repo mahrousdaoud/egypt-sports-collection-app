@@ -317,7 +317,7 @@ export default function Devotionals({ embedded = false }) {
                   </a>
                 )}
 
-                <div className="pt-2 border-t border-ink/5 dark:border-white/10">
+                <div className="pt-2 border-t border-ink/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
                   <ReactionBar
                     reactions={it.reactions}
                     reactionNames={it.reactionNames}
@@ -325,6 +325,7 @@ export default function Devotionals({ embedded = false }) {
                     currentUserId={user?.uid}
                     onToggle={(em) => toggleReaction(it, em)}
                   />
+                  <DevotionalShareBar item={it} t={t} />
                 </div>
 
                 {/* التعليقات والردود والرياكت متاحة لجميع الأعضاء تحت كل تأمل */}
@@ -420,6 +421,83 @@ export default function Devotionals({ embedded = false }) {
     <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-12">
       <TopBar title={t("التأمل — خدمة الرياضة بمصر", "Reflections — Egypt Sports Coalition")} />
       <main className="max-w-4xl mx-auto px-4 py-6">{content}</main>
+    </div>
+  );
+}
+
+function DevotionalShareBar({ item, t }) {
+  const [copied, setCopied] = useState(false);
+
+  const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://egypt-sports-collection-app.vercel.app"}/devotionals`;
+  const parts = [
+    `📖 *${item.title || "تأمل يومي"}*`,
+    item.verse ? `« ${item.verse} »` : "",
+    item.body || "",
+    item.authorName ? `✍️ ${item.authorName} — خدمة الرياضة بمصر` : "خدمة الرياضة بمصر",
+    `🔗 ${shareUrl}`,
+  ].filter(Boolean);
+  const fullText = parts.join("\n\n");
+  const plainText = fullText.replace(/\*/g, "");
+
+  const waUrl = `https://wa.me/?text=${encodeURIComponent(fullText)}`;
+  const fbUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(plainText.slice(0, 500))}`;
+
+  const copyText = async (silent = false) => {
+    try {
+      await navigator.clipboard.writeText(plainText);
+      if (!silent) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
+      }
+    } catch {}
+  };
+
+  const nativeShare = async () => {
+    try {
+      await navigator.share({
+        title: item.title || "تأمل يومي — خدمة الرياضة بمصر",
+        text: plainText,
+        url: shareUrl,
+      });
+    } catch {}
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <a
+        href={waUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-[#25D366]/15 text-[#128C7E] dark:text-[#4ade80] border border-[#25D366]/35 hover:opacity-85 transition whitespace-nowrap"
+      >
+        💬 {t("واتساب", "WhatsApp")}
+      </a>
+      <a
+        href={fbUrl}
+        target="_blank"
+        rel="noreferrer"
+        onClick={() => copyText(true)}
+        title={t("يفتح فيسبوك وينسخ نص التأمل تلقائياً لو حبيت تلصقه في البوست", "Opens Facebook and copies the reflection text")}
+        className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-[#1877F2]/15 text-[#1877F2] dark:text-[#60a5fa] border border-[#1877F2]/35 hover:opacity-85 transition whitespace-nowrap"
+      >
+        f {t("فيسبوك", "Facebook")}
+      </a>
+      <button
+        type="button"
+        onClick={() => copyText(false)}
+        className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-sand-100 dark:bg-white/10 border border-ink/10 dark:border-white/15 hover:opacity-85 transition whitespace-nowrap"
+      >
+        {copied ? `✅ ${t("تم النسخ", "Copied")}` : `📋 ${t("نسخ", "Copy")}`}
+      </button>
+      {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+        <button
+          type="button"
+          onClick={nativeShare}
+          className="px-2.5 py-1 rounded-full text-[11px] font-body font-bold bg-teal-900/10 dark:bg-white/10 text-teal-900 dark:text-gold-400 border border-teal-900/15 dark:border-white/15 hover:opacity-85 transition whitespace-nowrap"
+        >
+          ↗ {t("مشاركة", "Share")}
+        </button>
+      )}
     </div>
   );
 }
