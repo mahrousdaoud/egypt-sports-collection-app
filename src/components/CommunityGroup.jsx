@@ -8,7 +8,7 @@ import { smartUploadFile } from "../lib/fileUtils";
 import ReactionBar from "./ReactionBar";
 import MentionInput from "./MentionInput";
 import MentionText from "./MentionText";
-import { notifyMentions } from "../lib/mentions";
+import { hasAllMention, notifyMentions } from "../lib/mentions";
 
 const EMOJIS = ["❤️", "👍", "🙏", "🔥"];
 
@@ -71,12 +71,16 @@ export default function CommunityGroup() {
         createdAt: Timestamp.now(),
       });
 
+      const mentionsAll = hasAllMention(postText.trim());
+
       await sendAppNotification({
-        title: isGlobal ? `منشور عام من ${profile.name}` : `منشور جديد لفريق ${targetTeam?.name || ""}`,
+        title: mentionsAll
+          ? `📣 @الكل — ${isGlobal ? `منشور عام من ${profile.name}` : `فريق ${targetTeam?.name || ""}`}`
+          : (isGlobal ? `منشور عام من ${profile.name}` : `منشور جديد لفريق ${targetTeam?.name || ""}`),
         body: postText.trim() ? postText.trim().slice(0, 100) : (isImage ? "شارك صورة جديدة" : `شارك ملف: ${attachmentName}`),
         targetTeamId: isGlobal ? "all" : (targetTeam?.id || postScope),
         targetTeamName: isGlobal ? "كل الفرق" : (targetTeam?.name || ""),
-        type: "post",
+        type: mentionsAll ? "mention" : "post",
         link: "/?tab=community",
         createdBy: profile.name,
       });
@@ -87,7 +91,7 @@ export default function CommunityGroup() {
         authorName: profile.name,
         contextTitle: isGlobal ? "منشور عام" : `منشور لفريق ${targetTeam?.name || ""}`,
         link: "/?tab=community",
-        skipAll: isGlobal,
+        skipAll: true,
       });
 
       setPostText("");

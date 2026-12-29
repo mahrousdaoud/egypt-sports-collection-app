@@ -8,9 +8,11 @@ import { isBirthdayToday } from "../lib/constants";
 import { sendAppNotification } from "../lib/notifications";
 import {
   getNotificationPermission,
+  getPushDiagnostics,
   initOneSignalIfConfigured,
   requestPhoneNotificationPermission,
   showLocalOsNotification,
+  triggerBackgroundPush,
 } from "../lib/pushNotifications";
 
 function resolveNotifLink(n) {
@@ -36,6 +38,24 @@ export default function TopBar({ title }) {
   const [notifications, setNotifications] = useState([]);
   const [openNotifs, setOpenNotifs] = useState(false);
   const [pushPerm, setPushPerm] = useState(() => getNotificationPermission());
+  const [pushDiag, setPushDiag] = useState(null);
+  const [testingPush, setTestingPush] = useState(false);
+
+  const runPushTest = async () => {
+    setTestingPush(true);
+    try {
+      const diag = await getPushDiagnostics();
+      const sendRes = await triggerBackgroundPush({
+        title: "🧪 اختبار إشعار Push",
+        body: "لو وصلك الإشعار ده يبقى OneSignal شغال تمام حتى والتطبيق مقفول!",
+        targetUserId: user?.uid || null,
+        link: "/",
+      });
+      setPushDiag({ diag, sendRes });
+    } finally {
+      setTestingPush(false);
+    }
+  };
 
   // تهيئة OneSignal تلقائياً لو المفاتيح مضافة في Vercel
   useEffect(() => {
@@ -100,21 +120,37 @@ export default function TopBar({ title }) {
         .slice(0, 35);
       setNotifications(list);
 
-      // إظهار إشعار خارج التطبيق على الموبايل/الكمبيوتر فور وصول أي إشعار جديد غير مقروء
-      const newest = list[0];
-      if (newest && user) {
-        const lastShownKey = `rabita_last_os_notif_${user.uid}`;
-        const prevShown = localStorage.getItem(lastShownKey);
-        if (!prevShown) {
-          localStorage.setItem(lastShownKey, newest.id);
-        } else if (prevShown !== newest.id && !(newest.readBy || []).includes(user.uid)) {
-          localStorage.setItem(lastShownKey, newest.id);
+      // إظهار إشعار خارج التطبيق لكل إشعار جديد غير مقروء (يدعم وصول أكتر من إشعار مع بعض)
+      const shownKey = `rabita_shown_os_notifs_${user.uid}`;
+      let shownIds = null;
+      try {
+        const raw = localStorage.getItem(shownKey);
+        if (raw) shownIds = new Set(JSON.parse(raw));
+      } catch {
+        shownIds = null;
+      }
+
+      if (!shownIds) {
+        // أول مرة يفتح التطبيق على الجهاز: نسجّل الموجود حالياً عشان ما يمطرش إشعارات قديمة
+        const initialIds = list.map((n) => n.id);
+        try {
+          localStorage.setItem(shownKey, JSON.stringify(initialIds));
+        } catch {}
+      } else {
+        const freshUnread = list.filter((n) => !shownIds.has(n.id) && !(n.readBy || []).includes(user.uid));
+        if (freshUnread.length > 0) {
+          list.forEach((n) => shownIds.add(n.id));
+          try {
+            localStorage.setItem(shownKey, JSON.stringify(Array.from(shownIds).slice(-80)));
+          } catch {}
           if (getNotificationPermission() === "granted") {
-            showLocalOsNotification({
-              title: newest.title,
-              body: newest.body,
-              link: resolveNotifLink(newest),
-              tag: newest.id,
+            freshUnread.slice(0, 3).reverse().forEach((n) => {
+              showLocalOsNotification({
+                title: n.title,
+                body: n.body,
+                link: resolveNotifLink(n),
+                tag: n.id,
+              });
             });
           }
         }
@@ -217,13 +253,29 @@ export default function TopBar({ title }) {
                     </button>
                   </div>
                 )}
+                {pushPerm === "denied" && (
+                  <div className="p-2.5 bg-bad/10 border-b border-bad/20 text-[11px] font-body text-bad leading-5">
+                    {t("⚠️ إشعارات المتصفح مقفولة — افتح إعدادات الموقع في المتصفح واسمح بالإشعارات.", "⚠️ Browser notifications are blocked. Enable them in site settings.")}
+                  </div>
+                )}
+                {pushPerm === "unsupported" && (
+                  <div className="p-2.5 bg-sand-50 dark:bg-white/5 border-b border-ink/10 dark:border-white/10 text-[11px] font-body opacity-80 leading-5">
+                    {t("📱 على الآيفون: افتح الموقع في Safari ← مشاركة ← إضافة للشاشة الرئيسية لتفعيل الإشعارات.", "📱 On iPhone: open in Safari → Share → Add to Home Screen to enable notifications.")}
+                  </div>
+                )}
                 <div className="max-h-80 overflow-y-auto divide-y divide-ink/5 dark:divide-white/5">
                   {notifications.map((n) => (
                     <button
                       key={n.id}
                       onClick={() => handleNotifClick(n)}
                       className={`w-full text-right p-3.5 hover:bg-sand-50 dark:hover:bg-white/5 transition block ${
-                        n.type === "birthday" ? "bg-gold-500/10" : n.type === "excuse_reply" ? "bg-teal-900/5 dark:bg-white/5" : ""
+                        n.type === "mention"
+                          ? "bg-gold-500/15"
+                          : n.type === "birthday"
+                            ? "bg-gold-500/10"
+                            : n.type === "excuse_reply"
+                              ? "bg-teal-900/5 dark:bg-white/5"
+                              : ""
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
@@ -267,6 +319,27 @@ export default function TopBar({ title }) {
                     <p className="p-6 text-center text-xs font-body opacity-45">{t("لا توجد إشعارات حالياً", "No notifications yet")}</p>
                   )}
                 </div>
+                {isSuperAdmin && (
+                  <div className="p-2.5 bg-sand-50 dark:bg-white/5 border-t border-ink/10 dark:border-white/10 space-y-2">
+                    <button
+                      type="button"
+                      disabled={testingPush}
+                      onClick={runPushTest}
+                      className="w-full py-1.5 rounded-lg bg-teal-900/10 dark:bg-white/10 hover:bg-teal-900/20 text-[11px] font-body font-bold text-teal-950 dark:text-gold-400"
+                    >
+                      {testingPush ? t("جاري الفحص...", "Testing...") : t("🧪 فحص واختبار إشعار Push", "🧪 Test Background Push")}
+                    </button>
+                    {pushDiag && (
+                      <div className="text-[10px] font-body leading-4 space-y-0.5 opacity-90 bg-white dark:bg-[#120B0D] rounded-lg p-2 border border-ink/10 dark:border-white/10" dir="ltr">
+                        <p>Browser perm: <b>{pushDiag.diag?.permission}</b></p>
+                        <p>Client App ID: <b>{pushDiag.diag?.hasClientAppId ? "✅" : "❌ (Redeploy needed)"}</b></p>
+                        <p>Server keys: <b>{pushDiag.diag?.serverConfigured ? "✅" : `❌ (appId:${pushDiag.diag?.serverHasAppId}, key:${pushDiag.diag?.serverHasApiKey})`}</b></p>
+                        <p>Device subscribed: <b>{pushDiag.diag?.oneSignalSubscribed ? "✅" : "❌"}</b></p>
+                        <p>Send result: <b>{pushDiag.sendRes?.ok ? `✅ recipients: ${pushDiag.sendRes?.result?.recipients ?? "?"}` : JSON.stringify(pushDiag.sendRes?.result?.errors || pushDiag.sendRes?.reason || pushDiag.sendRes?.error || "failed")}</b></p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

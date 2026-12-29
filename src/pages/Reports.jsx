@@ -9,7 +9,7 @@ import { formatArabicDate } from "../lib/constants";
 import { detectFileType, smartUploadFile } from "../lib/fileUtils";
 import MentionInput from "../components/MentionInput";
 import MentionText from "../components/MentionText";
-import { notifyMentions } from "../lib/mentions";
+import { hasAllMention, notifyMentions } from "../lib/mentions";
 
 export default function Reports({ embedded = false }) {
   const { user, profile, isReportsAdmin, isSuperAdmin } = useAuth();
@@ -58,18 +58,21 @@ export default function Reports({ embedded = false }) {
         createdAt: serverTimestamp(),
       });
 
+      const fullReportText = `${reportTitle} ${form.text}`;
+      const mentionsAll = hasAllMention(fullReportText);
+
       await sendAppNotification({
-        title: `📑 تقرير جديد: ${reportTitle}`,
+        title: mentionsAll ? `📣 @الكل — 📑 تقرير جديد: ${reportTitle}` : `📑 تقرير جديد: ${reportTitle}`,
         body: form.text.trim() ? form.text.trim().slice(0, 100) : `تم رفع تقرير جديد (${fileName}) في قسم التقارير.`,
         targetTeamId: "all",
         targetTeamName: "كل الفرق",
-        type: "report",
+        type: mentionsAll ? "mention" : "report",
         link: "/reports",
         createdBy: profile?.name || "أدمن التقارير",
       });
 
       await notifyMentions({
-        text: `${reportTitle} ${form.text}`,
+        text: fullReportText,
         authorId: user?.uid || "",
         authorName: profile?.name || user?.displayName || "أدمن التقارير",
         contextTitle: `تقرير: ${reportTitle}`,

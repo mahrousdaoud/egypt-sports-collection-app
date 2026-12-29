@@ -8,15 +8,31 @@
  *   - ONESIGNAL_REST_API_KEY  (من OneSignal Dashboard → Keys & IDs — سري على السيرفر فقط)
  */
 export default async function handler(req, res) {
+  const appId = process.env.ONESIGNAL_APP_ID || process.env.VITE_ONESIGNAL_APP_ID;
+  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
+
+  // فحص سريع لحالة الإعداد بدون كشف أي مفاتيح سرية
+  if (req.method === "GET") {
+    return res.status(200).json({
+      ok: true,
+      configured: Boolean(appId && apiKey),
+      hasAppId: Boolean(appId),
+      hasApiKey: Boolean(apiKey),
+    });
+  }
+
   if (req.method !== "POST") {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
-  const appId = process.env.ONESIGNAL_APP_ID || process.env.VITE_ONESIGNAL_APP_ID;
-  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
-
   if (!appId || !apiKey) {
-    return res.status(200).json({ ok: true, skipped: true, reason: "OneSignal env vars not configured yet" });
+    return res.status(200).json({
+      ok: false,
+      skipped: true,
+      reason: "OneSignal env vars not configured on Vercel yet",
+      hasAppId: Boolean(appId),
+      hasApiKey: Boolean(apiKey),
+    });
   }
 
   try {
@@ -31,6 +47,7 @@ export default async function handler(req, res) {
 
     const payload = {
       app_id: appId,
+      target_channel: "push",
       headings: { en: title, ar: title },
       contents: { en: body || title, ar: body || title },
       url: fullUrl,
@@ -48,11 +65,15 @@ export default async function handler(req, res) {
       payload.included_segments = ["All"];
     }
 
+    const authHeader = apiKey.startsWith("os_v2_") || apiKey.length > 60
+      ? `Key ${apiKey}`
+      : `Basic ${apiKey}`;
+
     const response = await fetch("https://api.onesignal.com/notifications", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Key ${apiKey}`,
+        Authorization: authHeader,
       },
       body: JSON.stringify(payload),
     });

@@ -10,7 +10,7 @@ import { smartUploadFile } from "../lib/fileUtils";
 import ReactionBar from "../components/ReactionBar";
 import MentionInput from "../components/MentionInput";
 import MentionText from "../components/MentionText";
-import { notifyMentions } from "../lib/mentions";
+import { hasAllMention, notifyMentions } from "../lib/mentions";
 
 const REACTIONS = ["🙏", "❤️", "✨", "👍"];
 
@@ -105,20 +105,21 @@ export default function Devotionals({ embedded = false }) {
           updatedBy: profile?.name || user?.displayName || "",
         });
 
-        // إشعار فقط لو تمت إضافة منشن جديد لشخص ما أثناء التعديل
+        // إشعار فقط لو تمت إضافة منشن جديد أثناء التعديل
         if (nextCombined !== prevCombined && (nextCombined.includes("@") || nextCombined.includes("#"))) {
+          const addedAll = hasAllMention(nextCombined) && !hasAllMention(prevCombined);
           const onlyNewWords = nextCombined
             .split(/\s+/)
             .filter((w) => !prevCombined.includes(w))
             .join(" ");
-          if (onlyNewWords) {
+          if (addedAll || onlyNewWords) {
             await notifyMentions({
-              text: onlyNewWords,
+              text: addedAll ? nextCombined : onlyNewWords,
               authorId: user?.uid || "",
               authorName: profile?.name || user?.displayName || "فريق التأمل",
               contextTitle: `تأمل (معدّل): ${titleText}`,
               link: "/devotionals",
-              skipAll: true,
+              skipAll: !addedAll,
             });
           }
         }
@@ -153,18 +154,21 @@ export default function Devotionals({ embedded = false }) {
         createdAt: serverTimestamp(),
       });
 
+      const fullText = `${titleText} ${form.verse} ${form.body}`;
+      const mentionsAll = hasAllMention(fullText);
+
       await sendAppNotification({
-        title: `📖 تأمل جديد: ${titleText}`,
+        title: mentionsAll ? `📣 @الكل — 📖 تأمل جديد: ${titleText}` : `📖 تأمل جديد: ${titleText}`,
         body: form.verse.trim() || form.body.trim().slice(0, 100) || "تم نشر تأمل روحي جديد للجميع.",
         targetTeamId: "all",
         targetTeamName: "كل الفرق",
-        type: "devotional",
+        type: mentionsAll ? "mention" : "devotional",
         link: "/devotionals",
         createdBy: profile?.name || "فريق التأمل",
       });
 
       await notifyMentions({
-        text: `${titleText} ${form.verse} ${form.body}`,
+        text: fullText,
         authorId: user?.uid || "",
         authorName: profile?.name || user?.displayName || "فريق التأمل",
         contextTitle: `تأمل: ${titleText}`,

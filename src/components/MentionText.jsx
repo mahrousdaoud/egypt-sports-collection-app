@@ -18,7 +18,7 @@ export default function MentionText({ text = "", className = "" }) {
 
   const escapedNames = knownNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const patterns = [
-    "[@#](?:الكل|everyone|all)",
+    "[@#](?:الكل|الجميع|كل|everyone|all)(?=$|[\\s.,،:;!؟?\\(\\)\\[\\]])",
     ...(escapedNames.length ? [`[@#](?:${escapedNames.join("|")})`] : []),
     "[@#][^\\s@#]+",
   ];
@@ -29,7 +29,7 @@ export default function MentionText({ text = "", className = "" }) {
     <span className={className}>
       {parts.map((part, i) => {
         if (i % 2 === 1) {
-          const isAll = /[@#](?:الكل|everyone|all)/i.test(part);
+          const isAll = /^[@#](?:الكل|الجميع|كل|everyone|all)$/i.test(part);
           return (
             <span
               key={i}

@@ -1,10 +1,24 @@
 import { sendAppNotification } from "./notifications";
 import { getCachedPublicMembers } from "./publicMembersStore";
 
-export const ALL_MENTION_TOKENS = ["@الكل", "#الكل", "@everyone", "@all"];
+export const ALL_MENTION_TOKENS = [
+  "@الكل", "#الكل",
+  "@الجميع", "#الجميع",
+  "@كل", "#كل",
+  "@everyone", "#everyone",
+  "@all", "#all",
+];
+
+// يطابق @الكل أو @all أو @everyone وغيرها بدون مطابقة كلمات أطول مثل @كلام أو @allow
+const ALL_MENTION_REGEX = /(?:^|[\s.,،:;!؟?\(\)\[\]])[@#](?:الكل|الجميع|كل|everyone|all)(?=$|[\s.,،:;!؟?\(\)\[\]])/i;
+
+export function hasAllMention(text = "") {
+  if (!text) return false;
+  return ALL_MENTION_REGEX.test(String(text));
+}
 
 /**
- * استخراج كل من تم عمل منشن لهم داخل النص (@الاسم أو @الكل أو #الكل)
+ * استخراج كل من تم عمل منشن لهم داخل النص (@الاسم أو @الكل أو @all أو #الكل)
  * وإرسال إشعار فوري لهم (وعند الضغط عليه يفتح مكان المنشن مباشرة).
  */
 export async function notifyMentions({
@@ -17,12 +31,11 @@ export async function notifyMentions({
   excludeUserIds = [],
 }) {
   if (!text) return;
-  const lower = text.toLowerCase();
-  const hasAllMention = ALL_MENTION_TOKENS.some((tok) => lower.includes(tok.toLowerCase()));
+  const mentionsEveryone = hasAllMention(text);
 
-  if (hasAllMention && !skipAll) {
+  if (mentionsEveryone && !skipAll) {
     await sendAppNotification({
-      title: `📣 ${authorName} عمل منشن للكل في: ${contextTitle}`,
+      title: `📣 @الكل — ${authorName} في: ${contextTitle}`,
       body: text.slice(0, 120),
       targetTeamId: "all",
       targetTeamName: "كل الفرق",
@@ -30,6 +43,7 @@ export async function notifyMentions({
       link,
       createdBy: authorName,
     });
+    // نكمل لو فيه منشن لأشخاص محددين? لا — @الكل بتوصل للجميع بالفعل
     return;
   }
 
