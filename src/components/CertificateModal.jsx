@@ -13,12 +13,22 @@ export default function CertificateModal({
   year = new Date().getFullYear(),
   presentCount = 0,
   points = 0,
+  title = "شهادة شكر وتقدير",
   customNote = "تقديراً لأمانته والتزامه ومحبته في خدمة الرياضة بمصر خلال الموسم.",
+  verse = "«كل ما فعلتم فاعملوا من القلب كما للرب ليس للناس» (كولوسي ٣: ٢٣)",
+  badge1 = null,
+  badge2 = null,
+  badge3 = null,
+  filePrefix = "certificate",
 }) {
   const { t } = useSettings();
   const canvasRef = useRef(null);
   const [note, setNote] = useState(customNote);
   const [readyUrl, setReadyUrl] = useState("");
+
+  useEffect(() => {
+    setNote(customNote);
+  }, [customNote, open]);
 
   useEffect(() => {
     if (!open || !canvasRef.current) return;
@@ -61,8 +71,8 @@ export default function CertificateModal({
       ctx.fillText("خدمة الرياضة بمصر — Egypt Sports Coalition", W / 2, 255);
 
       ctx.fillStyle = "#B88F1D";
-      ctx.font = "800 54px Almarai, Tajawal, sans-serif";
-      ctx.fillText("شهادة شكر وتقدير", W / 2, 335);
+      ctx.font = "800 50px Almarai, Tajawal, sans-serif";
+      ctx.fillText(title, W / 2, 335);
 
       ctx.strokeStyle = "#D4AF37";
       ctx.lineWidth = 3;
@@ -80,7 +90,7 @@ export default function CertificateModal({
       ctx.fillText(memberName || "عضو الخدمة", W / 2, 490);
 
       ctx.fillStyle = "#5C474B";
-      ctx.font = "600 24px Tajawal, sans-serif";
+      ctx.font = "600 23px Tajawal, sans-serif";
       ctx.fillText(note, W / 2, 555);
 
       // شارات الإنجاز
@@ -88,7 +98,11 @@ export default function CertificateModal({
       const drawPill = (cx, label, val) => {
         ctx.fillStyle = "#3D0B12";
         ctx.beginPath();
-        ctx.roundRect(cx - 135, pillY - 38, 270, 76, 18);
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(cx - 135, pillY - 38, 270, 76, 18);
+        } else {
+          ctx.rect(cx - 135, pillY - 38, 270, 76);
+        }
         ctx.fill();
         ctx.fillStyle = "#F5E29F";
         ctx.font = "700 18px Tajawal, sans-serif";
@@ -97,13 +111,16 @@ export default function CertificateModal({
         ctx.font = "800 24px Almarai, sans-serif";
         ctx.fillText(val, cx, pillY + 24);
       };
-      drawPill(W / 2 - 300, "الفريق", teamName || "—");
-      drawPill(W / 2, "الحضور", `${presentCount} لقاء`);
-      drawPill(W / 2 + 300, `نقاط ${year}`, `${points} نقطة`);
+      const b1 = badge1 || { label: "الفريق", val: teamName || "—" };
+      const b2 = badge2 || { label: "الحضور", val: `${presentCount} لقاء` };
+      const b3 = badge3 || { label: `نقاط ${year}`, val: `${points} نقطة` };
+      drawPill(W / 2 - 300, b1.label, b1.val);
+      drawPill(W / 2, b2.label, b2.val);
+      drawPill(W / 2 + 300, b3.label, b3.val);
 
       ctx.fillStyle = "#7D666A";
       ctx.font = "500 20px Tajawal, sans-serif";
-      ctx.fillText(`«كل ما فعلتم فاعملوا من القلب كما للرب ليس للناس» (كولوسي ٣: ٢٣)`, W / 2, 735);
+      ctx.fillText(verse, W / 2, 735);
       ctx.fillText(`الإدارة العامة — ${year}`, W / 2, 770);
 
       try {
@@ -116,7 +133,7 @@ export default function CertificateModal({
     img.onload = () => draw(img);
     img.onerror = () => draw(null);
     img.src = "/logo.png";
-  }, [open, memberName, teamName, year, presentCount, points, note]);
+  }, [open, memberName, teamName, year, presentCount, points, note, title, verse, badge1?.label, badge1?.val, badge2?.label, badge2?.val, badge3?.label, badge3?.val]);
 
   if (!open) return null;
 
@@ -124,7 +141,7 @@ export default function CertificateModal({
     if (!readyUrl) return;
     const a = document.createElement("a");
     a.href = readyUrl;
-    a.download = `certificate_${(memberName || "member").replace(/\s+/g, "_")}_${year}.png`;
+    a.download = `${filePrefix}_${(memberName || "member").replace(/\s+/g, "_")}_${year}.png`;
     a.click();
   };
 
@@ -133,7 +150,7 @@ export default function CertificateModal({
       <div className="card max-w-2xl w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
-            🏅 {t("شهادة شكر وتقدير", "Certificate of Appreciation")}
+            🏅 {title}
           </h3>
           <button onClick={onClose} className="text-sm font-bold opacity-70 hover:opacity-100">✕</button>
         </div>
