@@ -139,8 +139,8 @@ export default function WeeklyQuiz({ embedded = false }) {
       await sendAppNotification({
         title:
           valid.length === 1
-            ? "🧠 سؤال يومي جديد في المسابقة!"
-            : `🧠 نزل ${valid.length} أسئلة جديدة في المسابقة اليومية!`,
+            ? "🧠 سؤال يومي جديد!"
+            : `🧠 نزل ${valid.length} أسئلة جديدة في السؤال اليومي!`,
         body: valid.length === 1 ? valid[0].question.slice(0, 95) : `${valid[0].question.slice(0, 75)}...`,
         targetTeamId: "all",
         targetTeamName: "كل الفرق",
@@ -188,7 +188,7 @@ export default function WeeklyQuiz({ embedded = false }) {
       <div className="bg-gradient-to-l from-teal-950 via-teal-900 to-teal-800 text-sand-50 rounded-xl2 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-md">
         <div>
           <h2 className="font-display font-extrabold text-xl sm:text-2xl text-gold-400">
-            🧠 {t("المسابقة اليومية", "Daily Quiz")}
+            🧠 {t("السؤال اليومي", "Daily Question")}
           </h2>
           <p className="font-body text-xs sm:text-sm text-teal-100/80 mt-1">
             {t("حل كل الأسئلة صح وهتطلعلك شهادة تقفيل المسابقة باسمك فوراً!", "Answer all questions correctly to unlock your instant completion certificate!")}
@@ -372,8 +372,8 @@ export default function WeeklyQuiz({ embedded = false }) {
         memberName={profile?.name || user?.displayName || "بطل المسابقة"}
         teamName={profile?.teamName || ""}
         year={new Date().getFullYear()}
-        title="شهادة تفوّق — تقفيل المسابقة"
-        customNote={`تقديراً لتفوقه وإجابته الصحيحة على جميع أسئلة المسابقة اليومية (${quizzes.length}/${quizzes.length}) في خدمة الرياضة بمصر!`}
+        title="شهادة تفوّق — السؤال اليومي"
+        customNote={`تقديراً لتفوقه وإجابته الصحيحة على جميع أسئلة السؤال اليومي (${quizzes.length}/${quizzes.length}) في خدمة الرياضة بمصر!`}
         verse="«تعلّموا... وتشددوا وتشجعوا في كلمة الرب»"
         badge1={{ label: "الفريق", val: profile?.teamName || "—" }}
         badge2={{ label: "النتيجة", val: `${myCorrectCount} / ${quizzes.length} صح` }}
@@ -386,7 +386,7 @@ export default function WeeklyQuiz({ embedded = false }) {
           <form onSubmit={createQuiz} className="card max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 border-b border-ink/10 dark:border-white/10 pb-2.5">
               <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
-                🧠 {t(`إضافة أسئلة المسابقة اليومية (${drafts.length})`, `Add Daily Quiz Questions (${drafts.length})`)}
+                🧠 {t(`إضافة أسئلة السؤال اليومي (${drafts.length})`, `Add Daily Questions (${drafts.length})`)}
               </h3>
               <button type="button" onClick={() => setShowForm(false)} className="text-sm font-bold opacity-70 hover:opacity-100">✕</button>
             </div>
@@ -504,7 +504,7 @@ export default function WeeklyQuiz({ embedded = false }) {
   if (embedded) return content;
   return (
     <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-12">
-      <TopBar title={t("المسابقة اليومية — خدمة الرياضة بمصر", "Daily Quiz — Egypt Sports Coalition")} />
+      <TopBar title={t("السؤال اليومي — خدمة الرياضة بمصر", "Daily Question — Egypt Sports Coalition")} />
       <main className="max-w-4xl mx-auto px-4 py-6">{content}</main>
     </div>
   );

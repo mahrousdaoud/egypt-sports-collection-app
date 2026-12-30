@@ -302,7 +302,7 @@ export default function TopBar({ title }) {
                       ["community", t("المجموعة", "Group")],
                       ["prayers", t("الصلاة", "Prayers")],
                       ["tournaments", t("البطولات", "Leagues")],
-                      ["quizzes", t("المسابقة", "Quiz")],
+                      ["quizzes", t("السؤال اليومي", "Daily Q")],
                     ].map(([k, l]) => (
                       <button
                         key={k}
@@ -380,7 +380,7 @@ export default function TopBar({ title }) {
                                       : n.type === "tournament"
                                         ? t("🏆 بطولة ومباراة", "🏆 Tournament")
                                         : n.type === "quiz"
-                                          ? t("🧠 مسابقة", "🧠 Quiz")
+                                          ? t("🧠 سؤال يومي", "🧠 Daily Q")
                                           : n.type === "suggestion"
                                             ? t("💌 اقتراح/شكوى", "💌 Feedback")
                                             : n.type === "birthday"
