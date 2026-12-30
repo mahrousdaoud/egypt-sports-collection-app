@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { arrayUnion, collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
+import { arrayUnion, collection, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { Link, useNavigate } from "react-router-dom";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { isBirthdayToday } from "../lib/constants";
 import { sendAppNotification } from "../lib/notifications";
+import { getTodayOccasion } from "../lib/occasions";
 import {
   getNotificationPermission,
   getPushDiagnostics,
@@ -48,6 +49,7 @@ function resolveNotifLink(n) {
   if (n.type === "leader_request" || n.type === "join_request") return "/admin?tab=access";
   if (n.type === "join_approved") return "/?tab=home";
   if (n.type === "birthday") return "/?tab=home";
+  if (n.type === "occasion") return "/?tab=home";
   if (n.type === "warehouse") return "/warehouse";
   if (n.type === "prayer") return "/prayers";
   if (n.type === "poll") return "/?tab=community";
@@ -110,6 +112,57 @@ export default function TopBar({ title }) {
       isSuperAdmin,
     });
   }, [user?.uid, profile?.teamId, isSuperAdmin]);
+
+  // إشعار تلقائي في كل مناسبة مسيحية أو رأس السنة (مرة واحدة فقط للجميع بدون تكرار!)
+  useEffect(() => {
+    if (!user || !profile) return;
+    const occ = getTodayOccasion();
+    if (!occ) return;
+    const year = new Date().getFullYear();
+    const localKey = `rabita_occ_seen_${occ.id}_${year}_${user.uid}`;
+    const docId = `occasion_${occ.id}_${year}`;
+
+    // 1) إشعار شاشة محلي مرة واحدة على الجهاز لو الإشعارات مفعلة
+    if (!localStorage.getItem(localKey)) {
+      localStorage.setItem(localKey, "1");
+      if (getNotificationPermission() === "granted") {
+        showLocalOsNotification({
+          title: `${occ.emoji} ${occ.titleAr}`,
+          body: occ.bodyAr,
+          link: "/?tab=home",
+          tag: docId,
+        });
+      }
+    }
+
+    // 2) الأدمن العام ينشئ إشعاراً واحداً موحداً داخل التطبيق + Push خارجي عبر OneSignal بمعرّف ثابت منعاً للتكرار
+    if (isSuperAdmin) {
+      const refDoc = doc(db, "notifications", docId);
+      getDoc(refDoc)
+        .then(async (snap) => {
+          if (snap.exists()) return;
+          await setDoc(refDoc, {
+            title: `${occ.emoji} ${occ.titleAr}`,
+            body: occ.bodyAr,
+            targetTeamId: "all",
+            targetTeamName: "كل الفرق",
+            targetUserId: null,
+            type: "occasion",
+            createdBy: "خدمة الرياضة بمصر",
+            link: "/?tab=home",
+            readBy: [],
+            createdAt: serverTimestamp(),
+          });
+          triggerBackgroundPush({
+            title: `${occ.emoji} ${occ.titleAr}`,
+            body: occ.bodyAr,
+            targetTeamId: "all",
+            link: "/?tab=home",
+          });
+        })
+        .catch(() => {});
+    }
+  }, [user?.uid, isSuperAdmin]);
 
   const enablePhonePush = async () => {
     const res = await requestPhoneNotificationPermission({
@@ -383,7 +436,9 @@ export default function TopBar({ title }) {
                                           ? t("🧠 سؤال يومي", "🧠 Daily Q")
                                           : n.type === "suggestion"
                                             ? t("💌 اقتراح/شكوى", "💌 Feedback")
-                                            : n.type === "birthday"
+                                            : n.type === "occasion"
+                                              ? t("🎉 مناسبة وعيد", "🎉 Feast")
+                                              : n.type === "birthday"
                                   ? t("🎂 عيد ميلاد", "🎂 Birthday")
                                   : n.targetTeamId === "all"
                                     ? t("📢 عام للجميع", "📢 All")

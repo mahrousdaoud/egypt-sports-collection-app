@@ -1,5 +1,11 @@
 {
   "rewrites": [
     { "source": "/((?!api/|push/).*)", "destination": "/index.html" }
+  ],
+  "crons": [
+    {
+      "path": "/api/daily-occasion",
+      "schedule": "0 7 * * *"
+    }
   ]
 }

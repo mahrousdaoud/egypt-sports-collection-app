@@ -19,6 +19,7 @@ import MediaLibrary from "./MediaLibrary";
 import CommunityGroup from "../components/CommunityGroup";
 import MentionText from "../components/MentionText";
 import DailyVerseCard from "../components/DailyVerseCard";
+import OccasionBanner from "../components/OccasionBanner";
 import MeetingTasks from "../components/MeetingTasks";
 import CertificateModal from "../components/CertificateModal";
 import { disableBiometricLock, enableBiometricLock, isBiometricEnabled, isBiometricSupported } from "../lib/biometricLock";
@@ -325,6 +326,9 @@ export default function StudentDashboard() {
     <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-24 sm:pb-10">
       <TopBar />
       <div className="max-w-6xl mx-auto px-4 py-5 space-y-5">
+
+        {/* بانر تهنئة المناسبات والأعياد المسيحية ورأس السنة */}
+        <OccasionBanner />
 
         {/* بانر عيد ميلاد العضو اليوم */}
         {birthdayToday && (
