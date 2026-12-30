@@ -7,23 +7,26 @@ import TopBar from "../components/TopBar";
 import CertificateModal from "../components/CertificateModal";
 import { sendAppNotification } from "../lib/notifications";
 
+const makeEmptyQuestion = () => ({
+  question: "",
+  options: ["", "", "", ""],
+  correctIndex: 0,
+  explanation: "",
+  category: "spiritual",
+  points: 2,
+});
+
 export default function WeeklyQuiz({ embedded = false }) {
   const { user, profile, isSuperAdmin, isTeamAdmin } = useAuth();
   const { t } = useSettings();
   const [quizzes, setQuizzes] = useState([]);
   const [answers, setAnswers] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [savingBatch, setSavingBatch] = useState(false);
   const [showCert, setShowCert] = useState(false);
   const [openAnswersFor, setOpenAnswersFor] = useState({});
   const [answerFilter, setAnswerFilter] = useState("all"); // "all" | "correct" | "wrong"
-  const [form, setForm] = useState({
-    question: "",
-    options: ["", "", "", ""],
-    correctIndex: 0,
-    explanation: "",
-    category: "spiritual",
-    points: 2,
-  });
+  const [drafts, setDrafts] = useState([makeEmptyQuestion()]);
 
   const canManage = isSuperAdmin || isTeamAdmin;
 
@@ -84,32 +87,75 @@ export default function WeeklyQuiz({ embedded = false }) {
     );
   }, [answers, quizzes.length, activeQuizIds]);
 
+  const updateDraft = (dIdx, patch) => {
+    setDrafts((prev) => prev.map((d, i) => (i === dIdx ? { ...d, ...patch } : d)));
+  };
+
+  const addDraftCard = () => {
+    if (drafts.length >= 15) return;
+    setDrafts((prev) => [...prev, makeEmptyQuestion()]);
+  };
+
+  const removeDraftCard = (dIdx) => {
+    setDrafts((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== dIdx) : prev));
+  };
+
   const createQuiz = async (e) => {
     e.preventDefault();
-    const cleanOpts = form.options.map((o) => o.trim()).filter(Boolean);
-    if (!form.question.trim() || cleanOpts.length < 2) return;
-    await addDoc(collection(db, "quizzes"), {
-      question: form.question.trim(),
-      options: cleanOpts,
-      correctIndex: Math.min(Number(form.correctIndex), cleanOpts.length - 1),
-      explanation: form.explanation.trim(),
-      category: form.category,
-      points: Number(form.points) || 2,
-      closed: false,
-      createdBy: profile?.name || "",
-      createdAt: serverTimestamp(),
-    });
-    await sendAppNotification({
-      title: "🧠 سؤال أسبوعي جديد في المسابقة!",
-      body: form.question.trim().slice(0, 95),
-      targetTeamId: "all",
-      targetTeamName: "كل الفرق",
-      type: "quiz",
-      link: "/quiz",
-      createdBy: profile?.name || "",
-    });
-    setForm({ question: "", options: ["", "", "", ""], correctIndex: 0, explanation: "", category: "spiritual", points: 2 });
-    setShowForm(false);
+    const valid = drafts
+      .map((d) => {
+        const cleanOpts = d.options.map((o) => o.trim()).filter(Boolean);
+        return {
+          ...d,
+          question: d.question.trim(),
+          cleanOpts,
+        };
+      })
+      .filter((d) => d.question && d.cleanOpts.length >= 2);
+
+    if (valid.length === 0) {
+      alert(t("اكتب سؤال واحد على الأقل مع اختيارين على الأقل.", "Enter at least 1 question with 2 options."));
+      return;
+    }
+
+    setSavingBatch(true);
+    try {
+      await Promise.all(
+        valid.map((d) =>
+          addDoc(collection(db, "quizzes"), {
+            question: d.question,
+            options: d.cleanOpts,
+            correctIndex: Math.min(Number(d.correctIndex), d.cleanOpts.length - 1),
+            explanation: (d.explanation || "").trim(),
+            category: d.category,
+            points: Number(d.points) || 2,
+            closed: false,
+            createdBy: profile?.name || "",
+            createdAt: serverTimestamp(),
+          })
+        )
+      );
+
+      await sendAppNotification({
+        title:
+          valid.length === 1
+            ? "🧠 سؤال يومي جديد في المسابقة!"
+            : `🧠 نزل ${valid.length} أسئلة جديدة في المسابقة اليومية!`,
+        body: valid.length === 1 ? valid[0].question.slice(0, 95) : `${valid[0].question.slice(0, 75)}...`,
+        targetTeamId: "all",
+        targetTeamName: "كل الفرق",
+        type: "quiz",
+        link: "/quiz",
+        createdBy: profile?.name || "",
+      });
+
+      setDrafts([makeEmptyQuestion()]);
+      setShowForm(false);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingBatch(false);
+    }
   };
 
   const submitAnswer = async (quiz, idx) => {
@@ -142,15 +188,18 @@ export default function WeeklyQuiz({ embedded = false }) {
       <div className="bg-gradient-to-l from-teal-950 via-teal-900 to-teal-800 text-sand-50 rounded-xl2 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-md">
         <div>
           <h2 className="font-display font-extrabold text-xl sm:text-2xl text-gold-400">
-            🧠 {t("المسابقة الأسبوعية", "Weekly Quiz")}
+            🧠 {t("المسابقة اليومية", "Daily Quiz")}
           </h2>
           <p className="font-body text-xs sm:text-sm text-teal-100/80 mt-1">
             {t("حل كل الأسئلة صح وهتطلعلك شهادة تقفيل المسابقة باسمك فوراً!", "Answer all questions correctly to unlock your instant completion certificate!")}
           </p>
         </div>
         {canManage && (
-          <button onClick={() => setShowForm(true)} className="bg-gold-500 text-teal-950 px-4 py-2 rounded-xl text-xs font-bold shadow">
-            + {t("سؤال جديد", "New Question")}
+          <button
+            onClick={() => { setDrafts([makeEmptyQuestion()]); setShowForm(true); }}
+            className="bg-gold-500 text-teal-950 px-4 py-2 rounded-xl text-xs font-bold shadow"
+          >
+            + {t("إضافة سؤال / أسئلة", "Add Questions")}
           </button>
         )}
       </div>
@@ -324,7 +373,7 @@ export default function WeeklyQuiz({ embedded = false }) {
         teamName={profile?.teamName || ""}
         year={new Date().getFullYear()}
         title="شهادة تفوّق — تقفيل المسابقة"
-        customNote={`تقديراً لتفوقه وإجابته الصحيحة على جميع أسئلة المسابقة الأسبوعية (${quizzes.length}/${quizzes.length}) في خدمة الرياضة بمصر!`}
+        customNote={`تقديراً لتفوقه وإجابته الصحيحة على جميع أسئلة المسابقة اليومية (${quizzes.length}/${quizzes.length}) في خدمة الرياضة بمصر!`}
         verse="«تعلّموا... وتشددوا وتشجعوا في كلمة الرب»"
         badge1={{ label: "الفريق", val: profile?.teamName || "—" }}
         badge2={{ label: "النتيجة", val: `${myCorrectCount} / ${quizzes.length} صح` }}
@@ -334,41 +383,116 @@ export default function WeeklyQuiz({ embedded = false }) {
 
       {showForm && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
-          <form onSubmit={createQuiz} className="card max-w-md w-full p-6 space-y-3 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">{t("إضافة سؤال أسبوعي", "Add Quiz Question")}</h3>
-            <div className="grid grid-cols-2 gap-2">
-              <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="field-input text-xs">
-                <option value="spiritual">📖 {t("روحي / كتاب مقدس", "Spiritual")}</option>
-                <option value="sports">⚽ {t("رياضي", "Sports")}</option>
-              </select>
-              <input type="number" min="1" max="10" value={form.points} onChange={(e) => setForm({ ...form, points: e.target.value })} className="field-input text-xs" placeholder={t("النقاط", "Points")} />
+          <form onSubmit={createQuiz} className="card max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 border-b border-ink/10 dark:border-white/10 pb-2.5">
+              <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
+                🧠 {t(`إضافة أسئلة المسابقة اليومية (${drafts.length})`, `Add Daily Quiz Questions (${drafts.length})`)}
+              </h3>
+              <button type="button" onClick={() => setShowForm(false)} className="text-sm font-bold opacity-70 hover:opacity-100">✕</button>
             </div>
-            <textarea rows={2} value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} required placeholder={t("اكتب السؤال...", "Question...")} className="field-input resize-none text-sm" />
-            <div className="space-y-2">
-              {form.options.map((opt, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name="correctIdx"
-                    checked={Number(form.correctIndex) === idx}
-                    onChange={() => setForm({ ...form, correctIndex: idx })}
-                    className="accent-good"
-                    title={t("الإجابة الصحيحة", "Correct answer")}
+
+            <div className="space-y-4">
+              {drafts.map((d, dIdx) => (
+                <div key={dIdx} className="bg-sand-50 dark:bg-white/5 border border-ink/10 dark:border-white/10 rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-display font-bold text-teal-900 dark:text-gold-400">
+                      {t(`السؤال رقم ${dIdx + 1}`, `Question #${dIdx + 1}`)}
+                    </span>
+                    {drafts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeDraftCard(dIdx)}
+                        className="text-bad text-xs font-bold hover:underline"
+                      >
+                        🗑️ {t("حذف السؤال", "Remove")}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={d.category}
+                      onChange={(e) => updateDraft(dIdx, { category: e.target.value })}
+                      className="field-input text-xs"
+                    >
+                      <option value="spiritual">📖 {t("روحي / كتاب مقدس", "Spiritual")}</option>
+                      <option value="sports">⚽ {t("رياضي", "Sports")}</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      value={d.points}
+                      onChange={(e) => updateDraft(dIdx, { points: e.target.value })}
+                      className="field-input text-xs"
+                      placeholder={t("النقاط", "Points")}
+                    />
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={d.question}
+                    onChange={(e) => updateDraft(dIdx, { question: e.target.value })}
+                    required
+                    placeholder={t("اكتب نص السؤال...", "Question text...")}
+                    className="field-input resize-none text-sm"
                   />
+
+                  <div className="space-y-1.5">
+                    {d.options.map((opt, oIdx) => (
+                      <div key={oIdx} className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name={`correctIdx_${dIdx}`}
+                          checked={Number(d.correctIndex) === oIdx}
+                          onChange={() => updateDraft(dIdx, { correctIndex: oIdx })}
+                          className="accent-good"
+                          title={t("الإجابة الصحيحة", "Correct answer")}
+                        />
+                        <input
+                          value={opt}
+                          onChange={(e) =>
+                            updateDraft(dIdx, {
+                              options: d.options.map((o, i) => (i === oIdx ? e.target.value : o)),
+                            })
+                          }
+                          required={oIdx < 2}
+                          placeholder={t(`اختيار ${oIdx + 1}`, `Option ${oIdx + 1}`)}
+                          className="field-input text-xs py-1.5 flex-1"
+                        />
+                      </div>
+                    ))}
+                    <p className="text-[10px] opacity-60">{t("حدد الدائرة بجانب الإجابة الصحيحة.", "Select the radio next to the correct answer.")}</p>
+                  </div>
+
                   <input
-                    value={opt}
-                    onChange={(e) => setForm({ ...form, options: form.options.map((o, i) => (i === idx ? e.target.value : o)) })}
-                    required={idx < 2}
-                    placeholder={t(`اختيار ${idx + 1}`, `Option ${idx + 1}`)}
-                    className="field-input text-xs py-1.5 flex-1"
+                    value={d.explanation}
+                    onChange={(e) => updateDraft(dIdx, { explanation: e.target.value })}
+                    placeholder={t("توضيح أو شاهد كتابي يظهر بعد الإجابة (اختياري)", "Explanation / verse (optional)")}
+                    className="field-input text-xs"
                   />
                 </div>
               ))}
-              <p className="text-[10px] opacity-60">{t("حدد الدائرة بجانب الإجابة الصحيحة.", "Select the radio next to the correct answer.")}</p>
             </div>
-            <input value={form.explanation} onChange={(e) => setForm({ ...form, explanation: e.target.value })} placeholder={t("توضيح أو شاهد كتابي يظهر بعد الإجابة (اختياري)", "Explanation / verse (optional)")} className="field-input text-xs" />
+
+            {drafts.length < 15 && (
+              <button
+                type="button"
+                onClick={addDraftCard}
+                className="w-full py-2.5 rounded-xl border-2 border-dashed border-teal-900/30 dark:border-gold-500/40 text-teal-900 dark:text-gold-400 font-body font-bold text-xs hover:bg-gold-500/10 transition"
+              >
+                + {t("إضافة سؤال آخر تحته", "Add Another Question Below")}
+              </button>
+            )}
+
             <div className="flex gap-2 pt-1">
-              <button className="flex-1 bg-gold-500 text-teal-950 py-2.5 rounded-xl font-bold text-sm">{t("نشر وإرسال إشعار", "Publish")}</button>
+              <button disabled={savingBatch} className="flex-1 bg-gold-500 text-teal-950 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50">
+                {savingBatch
+                  ? t("جاري النشر...", "Publishing...")
+                  : drafts.length === 1
+                    ? t("نشر السؤال وإرسال إشعار", "Publish Question")
+                    : t(`نشر كل الأسئلة (${drafts.length}) وإرسال إشعار`, `Publish All (${drafts.length})`)}
+              </button>
               <button type="button" onClick={() => setShowForm(false)} className="px-4 border rounded-xl text-sm">{t("إلغاء", "Cancel")}</button>
             </div>
           </form>
@@ -380,7 +504,7 @@ export default function WeeklyQuiz({ embedded = false }) {
   if (embedded) return content;
   return (
     <div className="min-h-screen bg-sand-50 dark:bg-[#120B0D] pb-12">
-      <TopBar title={t("المسابقة الأسبوعية — خدمة الرياضة بمصر", "Weekly Quiz — Egypt Sports Coalition")} />
+      <TopBar title={t("المسابقة اليومية — خدمة الرياضة بمصر", "Daily Quiz — Egypt Sports Coalition")} />
       <main className="max-w-4xl mx-auto px-4 py-6">{content}</main>
     </div>
   );
