@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
+import { collection, deleteDoc, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { sendAppNotification } from "../../lib/notifications";
@@ -93,6 +93,15 @@ export default function AdminExcuses() {
     });
   };
 
+  const removeExcuse = async (x) => {
+    if (!confirm(`حذف اعتذار "${x.studentName}" عن "${x.meetingTitle}"؟`)) return;
+    try {
+      await deleteDoc(doc(db, "excuses", x.id));
+    } catch (err) {
+      alert("تعذر حذف الاعتذار: " + err.message);
+    }
+  };
+
   if (!isSuperAdmin && allowedTeamIds.length === 0 && adminSchoolIds.length === 0) {
     return <p className="text-sm font-body text-ink/40">الاعتذارات خاصة بأدمن الاعتذارات وقادة الفرق والأدمن العام فقط.</p>;
   }
@@ -156,14 +165,25 @@ export default function AdminExcuses() {
                   placeholder="ملاحظة اختيارية تُرسل مع الإشعار للعضو..."
                   className="field-input text-xs py-2"
                 />
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button onClick={() => decide(x, "accepted")} className="bg-good text-white px-4 py-2 rounded-lg text-xs font-body font-bold">
                     ✓ قبول الاعتذار (إرسال إشعار)
                   </button>
                   <button onClick={() => decide(x, "rejected")} className="bg-bad text-white px-4 py-2 rounded-lg text-xs font-body font-bold">
                     ✕ رفض (إشعار بالتواصل معي)
                   </button>
+                  <button onClick={() => removeExcuse(x)} className="border border-bad/40 text-bad px-3 py-2 rounded-lg text-xs font-body font-bold">
+                    🗑️ حذف
+                  </button>
                 </div>
+              </div>
+            )}
+
+            {x.status !== "new" && (
+              <div className="flex justify-end pt-1 border-t border-ink/5 dark:border-white/10">
+                <button onClick={() => removeExcuse(x)} className="text-bad hover:underline text-xs font-body font-bold">
+                  🗑️ حذف الاعتذار
+                </button>
               </div>
             )}
           </div>

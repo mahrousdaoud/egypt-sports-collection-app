@@ -258,7 +258,13 @@ service cloud.firestore {
           isTeamAdminOf(request.resource.data.get('teamId', null)) ||
           isSchoolAdminOf(request.resource.data.get('schoolId', null))
         );
-      allow delete: if isSuperAdmin() || isTeamAdminOf(resource.data.get('teamId', null));
+      allow delete: if isNotBlocked() && (
+        request.auth.uid == resource.data.get('studentId', '') ||
+        isSuperAdmin() ||
+        isTeamAdminOf(resource.data.get('teamId', null)) ||
+        isSchoolAdminOf(resource.data.get('schoolId', null)) ||
+        isExcuseOfficerOf(resource.data.get('teamId', null))
+      );
     }
 
     match /teamPosts/{postId} {
@@ -312,7 +318,13 @@ service cloud.firestore {
           (isSuperAdmin() || isTeamAdminOf(resource.data.get('teamId', null)) || isSchoolAdminOf(resource.data.get('schoolId', null)) || isExcuseOfficerOf(resource.data.get('teamId', null))) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','adminReply','handledByName','handledByPhone'])
         );
-      allow delete: if isSuperAdmin() || isTeamAdminOf(resource.data.get('teamId', null));
+      allow delete: if isNotBlocked() && (
+        request.auth.uid == resource.data.get('studentId', '') ||
+        isSuperAdmin() ||
+        isTeamAdminOf(resource.data.get('teamId', null)) ||
+        isSchoolAdminOf(resource.data.get('schoolId', null)) ||
+        isExcuseOfficerOf(resource.data.get('teamId', null))
+      );
     }
 
     // ============ المميزات الروحية والرياضية والتنظيمية الجديدة ============

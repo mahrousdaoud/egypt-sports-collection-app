@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { addDoc, collection, doc, onSnapshot, query, where, orderBy, setDoc, updateDoc, Timestamp } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where, orderBy, setDoc, updateDoc, Timestamp } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
@@ -21,6 +21,7 @@ import MentionText from "../components/MentionText";
 import DailyVerseCard from "../components/DailyVerseCard";
 import MeetingTasks from "../components/MeetingTasks";
 import CertificateModal from "../components/CertificateModal";
+import { disableBiometricLock, enableBiometricLock, isBiometricEnabled, isBiometricSupported } from "../lib/biometricLock";
 import { computeAttendanceStreak, getMapsUrl } from "../lib/dailyVerses";
 import { sendAppNotification } from "../lib/notifications";
 import { uploadProfileAvatar } from "../lib/imageUtils";
@@ -794,6 +795,8 @@ export default function StudentDashboard() {
               </div>
             </section>
 
+            <BiometricLockSettingCard user={user} profile={profile} t={t} />
+
             <section className="card p-5">
               <h2 className="font-display font-bold text-teal-950 dark:text-gold-400 mb-3">{t("اعتذاراتي", "My Excuses")}</h2>
               <div className="space-y-2">
@@ -807,6 +810,18 @@ export default function StudentDashboard() {
                     </div>
                     <p className="opacity-70 mt-1 text-xs">{x.reason}</p>
                     {x.adminReply && <p className="mt-2 text-xs bg-white dark:bg-[#1E1417] rounded-lg p-2"><b>{t("رد القائد:", "Leader reply:")}</b> {x.adminReply}</p>}
+                    <div className="flex justify-end mt-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!confirm(t("متأكد إنك عايز تحذف الاعتذار ده؟", "Delete this excuse?"))) return;
+                          await deleteDoc(doc(db, "excuses", x.id)).catch((err) => alert(err.message));
+                        }}
+                        className="text-[11px] font-bold text-bad hover:underline"
+                      >
+                        🗑️ {t("حذف الاعتذار", "Delete")}
+                      </button>
+                    </div>
                   </div>
                 ))}
                 {!excuses.length && <p className="text-sm opacity-45">{t("مفيش اعتذارات مرسلة.", "No excuses yet.")}</p>}
@@ -1041,6 +1056,67 @@ function MeetingList({ items, availability, onAvailability, onExcuse, event = fa
         );
       })}
     </ul>
+  );
+}
+
+function BiometricLockSettingCard({ user, profile, t }) {
+  const [supported, setSupported] = useState(null);
+  const [enabled, setEnabled] = useState(() => isBiometricEnabled(user?.uid));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    isBiometricSupported().then(setSupported);
+    setEnabled(isBiometricEnabled(user?.uid));
+  }, [user?.uid]);
+
+  const toggle = async () => {
+    if (!user) return;
+    setMsg("");
+    if (enabled) {
+      disableBiometricLock(user.uid);
+      setEnabled(false);
+      setMsg(t("تم إيقاف قفل البصمة على هذا الجهاز.", "Biometric lock disabled on this device."));
+      return;
+    }
+    setBusy(true);
+    try {
+      await enableBiometricLock(user.uid, profile?.name || user.displayName || "عضو");
+      setEnabled(true);
+      setMsg(t("✅ تم تفعيل قفل البصمة / Face ID بنجاح!", "✅ Biometric lock enabled!"));
+    } catch (err) {
+      setMsg(`❌ ${err.message || t("تعذر التفعيل", "Could not enable")}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card p-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-0.5">
+        <h3 className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+          🔒 {t("قفل التطبيق بالبصمة / Face ID (اختياري)", "Biometric App Lock (Optional)")}
+        </h3>
+        <p className="text-xs font-body opacity-65">
+          {supported === false
+            ? t("جهازك أو متصفحك الحالي لا يدعم قفل البصمة.", "Not supported on this device/browser.")
+            : t("يحمي التطبيق على موبايلك لو حد مسكه — اختياري تماماً ومخصص لكل شخص.", "Protects the app locally on your phone — completely optional.")}
+        </p>
+        {msg && <p className="text-xs font-bold text-teal-900 dark:text-gold-400 pt-1">{msg}</p>}
+      </div>
+      <button
+        type="button"
+        disabled={busy || supported === false}
+        onClick={toggle}
+        className={`px-4 py-2 rounded-xl text-xs font-body font-bold shadow-sm transition disabled:opacity-45 whitespace-nowrap ${
+          enabled
+            ? "bg-bad/15 text-bad border border-bad/30"
+            : "bg-teal-900 text-sand-50"
+        }`}
+      >
+        {busy ? t("جاري التفعيل...", "Enabling...") : enabled ? t("إيقاف القفل", "Turn Off") : `👆 ${t("تفعيل الآن", "Enable")}`}
+      </button>
+    </section>
   );
 }
 

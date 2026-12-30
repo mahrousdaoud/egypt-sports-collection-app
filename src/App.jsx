@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AppSettingsProvider, useSettings } from "./context/AppSettingsContext";
@@ -18,6 +19,8 @@ import Memories from "./pages/Memories";
 import WeeklyQuiz from "./pages/WeeklyQuiz";
 import Suggestions from "./pages/Suggestions";
 import MediaLibrary from "./pages/MediaLibrary";
+import BiometricLockScreen from "./components/BiometricLockScreen";
+import { isBiometricEnabled, isSessionUnlocked } from "./lib/biometricLock";
 
 function BlockedScreen() {
   const { signOut } = useAuth();
@@ -82,8 +85,9 @@ function PendingApprovalScreen({ rejected = false }) {
 }
 
 function Gate() {
-  const { user, profile, loading, isAnyAdmin, isBlocked, isPendingApproval, isRejectedApproval } = useAuth();
+  const { user, profile, loading, isAnyAdmin, isBlocked, isPendingApproval, isRejectedApproval, signOut } = useAuth();
   const { t } = useSettings();
+  const [bioUnlockedUid, setBioUnlockedUid] = useState("");
 
   if (loading) {
     return (
@@ -97,6 +101,22 @@ function Gate() {
   if (isBlocked) return <BlockedScreen />;
   if (isRejectedApproval) return <PendingApprovalScreen rejected />;
   if (isPendingApproval) return <PendingApprovalScreen />;
+
+  // قفل اختياري بالبصمة / Face ID لكل مستخدم فعّله من صفحة (حسابي)
+  const needsBio =
+    isBiometricEnabled(user.uid) &&
+    !isSessionUnlocked(user.uid) &&
+    bioUnlockedUid !== user.uid;
+  if (needsBio) {
+    return (
+      <BiometricLockScreen
+        uid={user.uid}
+        name={profile?.name || ""}
+        onUnlock={() => setBioUnlockedUid(user.uid)}
+        onSignOut={signOut}
+      />
+    );
+  }
 
   return (
     <Routes>

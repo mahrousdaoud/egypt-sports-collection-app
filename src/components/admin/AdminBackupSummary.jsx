@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs, onSnapshot } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, onSnapshot, updateDoc } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
@@ -33,6 +33,9 @@ export default function AdminBackupSummary() {
   const [attendance, setAttendance] = useState([]);
   const [excuses, setExcuses] = useState([]);
   const [backingUp, setBackingUp] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState("");
+  const [alsoClearMeetings, setAlsoClearMeetings] = useState(true);
   const [lastMsg, setLastMsg] = useState("");
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
@@ -103,6 +106,43 @@ export default function AdminBackupSummary() {
     }
   };
 
+  // تصفير آمن لبداية موسم جديد: يرجع كل الناس 0 حضور/غياب/نقاط/أحداث/لقاءات دون المساس بحسابات الأعضاء أو التعهد أو باقي الأقسام
+  const resetSeasonStats = async () => {
+    if (!isSuperAdmin) return;
+    if (resetConfirmText.trim() !== "تصفير") {
+      alert(t('اكتب كلمة "تصفير" أولاً للتأكيد.', 'Type "تصفير" first to confirm.'));
+      return;
+    }
+    if (!confirm(t("هل أنت متأكد تماماً؟ يُفضّل تحميل Backup أولاً قبل التصفير.", "Are you sure? Please download a backup first."))) return;
+    setResetting(true);
+    setLastMsg("");
+    try {
+      // 1) مسح سجلات الحضور والغياب
+      const attSnap = await getDocs(collection(db, "attendanceRecords"));
+      await Promise.all(attSnap.docs.map((d) => deleteDoc(d.ref)));
+
+      // 2) تصفير نقاط كل الأعضاء إلى 0
+      const stSnap = await getDocs(collection(db, "students"));
+      await Promise.all(stSnap.docs.map((d) => updateDoc(doc(db, "students", d.id), { points: 0 })));
+
+      // 3) اختياري: مسح اللقاءات والأحداث وتأكيدات الحضور والاعتذارات والمهام القديمة
+      if (alsoClearMeetings) {
+        const extraCols = ["meetings", "availability", "excuses", "meetingTasks"];
+        for (const colName of extraCols) {
+          const snap = await getDocs(collection(db, colName));
+          await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+        }
+      }
+
+      setResetConfirmText("");
+      setLastMsg(`✅ ${t("تم التصفير بنجاح! كل الناس رجعت 0 وهيبدأ العد تلقائي من أول لقاء أو حدث جديد.", "Reset complete! All stats are now 0 and will count from your next meeting/event.")}`);
+    } catch (err) {
+      setLastMsg(`❌ ${err.message}`);
+    } finally {
+      setResetting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="card p-5 flex flex-wrap items-center justify-between gap-3">
@@ -132,6 +172,52 @@ export default function AdminBackupSummary() {
       </div>
 
       {lastMsg && <p className="text-xs font-bold text-center">{lastMsg}</p>}
+
+      {isSuperAdmin && (
+        <section className="card p-5 border-2 border-bad/30 bg-bad/5 space-y-3 print:hidden">
+          <div>
+            <h3 className="font-display font-bold text-base text-bad">
+              🔄 {t("بدء موسم جديد (تصفير الحضور والغياب واللقاءات والأحداث إلى 0)", "Start Fresh Season (Reset to 0)")}
+            </h3>
+            <p className="text-xs font-body opacity-80 mt-1 leading-6">
+              {t(
+                "يمسح سجلات الحضور والغياب ويُرجع نقاط كل الأعضاء إلى 0، ويبدأ العد تلقائياً من أول لقاء أو حدث جديد. بيانات الأعضاء والفرق والمدارس والتعهد والتأملات والمخزن والقادة والألبومات مش هتتلمس أبداً.",
+                "Clears attendance & sets every member's points to 0 so counting starts fresh. Members, teams, pledges, devotionals, warehouse, leaders, and albums remain untouched."
+              )}
+            </p>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-body font-bold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={alsoClearMeetings}
+              onChange={(e) => setAlsoClearMeetings(e.target.checked)}
+              className="accent-bad w-4 h-4"
+            />
+            {t("مسح اللقاءات والأحداث والاعتذارات وتأكيدات الحضور القديمة أيضاً (ليرجع كل شيء 0 فعلياً)", "Also delete old meetings, events, RSVPs & excuses")}
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <input
+              value={resetConfirmText}
+              onChange={(e) => setResetConfirmText(e.target.value)}
+              placeholder={t('اكتب كلمة "تصفير" للتأكيد', 'Type "تصفير" to confirm')}
+              className="field-input max-w-xs text-xs py-2 border-bad/40"
+            />
+            <button
+              type="button"
+              disabled={resetting || resetConfirmText.trim() !== "تصفير"}
+              onClick={resetSeasonStats}
+              className="bg-bad text-white px-4 py-2 rounded-xl text-xs font-body font-bold disabled:opacity-40"
+            >
+              {resetting ? t("جاري التصفير...", "Resetting...") : `🔄 ${t("تصفير الآن", "Reset Now")}`}
+            </button>
+          </div>
+          <p className="text-[11px] opacity-65">
+            {t("💡 نصيحة: اضغط «💾 تحميل Backup كامل» فوق الأول قبل التصفير احتياطياً.", "💡 Tip: Click Download Backup above first just in case.")}
+          </p>
+        </section>
+      )}
 
       <section className="card p-5 overflow-x-auto">
         <h3 className="font-display font-bold text-teal-950 dark:text-gold-400 mb-3">

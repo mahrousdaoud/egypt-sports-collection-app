@@ -5,6 +5,20 @@ import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
 
+/**
+ * تطبيع النص العربي للبحث الذكي (يتجاهل التشكيل والهمزات والتاء المربوطة والياء/الألف المقصورة)
+ */
+function normalizeArabic(str = "") {
+  return String(str)
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export default function MediaLibrary({ embedded = false }) {
   const { user, profile, isSuperAdmin, isTeamAdmin, isSchoolAdmin } = useAuth();
   const { t } = useSettings();
@@ -12,6 +26,9 @@ export default function MediaLibrary({ embedded = false }) {
   const [tab, setTab] = useState("hymn"); // "hymn" | "course"
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [showBulk, setShowBulk] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [bulkSaving, setBulkSaving] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [form, setForm] = useState({ title: "", type: "hymn", content: "", link: "" });
   const canManage = isSuperAdmin || isTeamAdmin || isSchoolAdmin;
@@ -37,9 +54,46 @@ export default function MediaLibrary({ embedded = false }) {
     setShowForm(false);
   };
 
+  // استيراد عدة ترانيم دفعة واحدة (مفصولة بسطر ---)
+  const importBulkHymns = async (e) => {
+    e.preventDefault();
+    const blocks = bulkText
+      .split(/\n-{3,}\n/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (!blocks.length) return;
+    setBulkSaving(true);
+    try {
+      await Promise.all(
+        blocks.map((block) => {
+          const lines = block.split("\n");
+          const title = lines[0].trim();
+          const content = lines.slice(1).join("\n").trim();
+          return addDoc(collection(db, "mediaLibrary"), {
+            title: title || "ترنيمة",
+            type: "hymn",
+            content,
+            link: "",
+            authorId: user?.uid || "",
+            authorName: profile?.name || "",
+            createdAt: serverTimestamp(),
+          });
+        })
+      );
+      setBulkText("");
+      setShowBulk(false);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBulkSaving(false);
+    }
+  };
+
+  const nq = normalizeArabic(search);
   const filtered = items.filter((it) => {
     if (it.type !== tab) return false;
-    return `${it.title} ${it.content || ""}`.toLowerCase().includes(search.toLowerCase());
+    if (!nq) return true;
+    return normalizeArabic(`${it.title} ${it.content || ""}`).includes(nq);
   });
 
   const copyLyrics = (text) => {
@@ -55,16 +109,26 @@ export default function MediaLibrary({ embedded = false }) {
             🎵 {t("مكتبة الترانيم والكورسات", "Hymns & Discipleship Library")}
           </h2>
           <p className="font-body text-xs sm:text-sm text-teal-100/80 mt-1">
-            {t("كلمات ترانيم الخدمة، ومواد التلمذة والكورسات، كلها في مكان واحد منظم.", "Worship lyrics, discipleship videos, and PDF study links in one place.")}
+            {t("بحث ذكي في كلمات الترانيم (بدون همزات أو تشكيل) + استيراد مجموعة ترانيم دفعة واحدة + كورسات وتلمذة.", "Smart Arabic search in worship lyrics + bulk import + discipleship courses.")}
           </p>
         </div>
         {canManage && (
-          <button
-            onClick={() => { setForm({ title: "", type: tab, content: "", link: "" }); setShowForm(true); }}
-            className="bg-gold-500 text-teal-950 px-4 py-2 rounded-xl text-xs font-bold shadow"
-          >
-            + {tab === "hymn" ? t("إضافة ترنيمة", "Add Hymn") : t("إضافة كورس / مادة", "Add Course")}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {tab === "hymn" && (
+              <button
+                onClick={() => setShowBulk(true)}
+                className="bg-white/15 hover:bg-white/25 text-sand-50 px-3.5 py-2 rounded-xl text-xs font-bold"
+              >
+                📥 {t("إضافة عدة ترانيم معاً", "Bulk Import")}
+              </button>
+            )}
+            <button
+              onClick={() => { setForm({ title: "", type: tab, content: "", link: "" }); setShowForm(true); }}
+              className="bg-gold-500 text-teal-950 px-4 py-2 rounded-xl text-xs font-bold shadow"
+            >
+              + {tab === "hymn" ? t("إضافة ترنيمة", "Add Hymn") : t("إضافة كورس / مادة", "Add Course")}
+            </button>
+          </div>
         )}
       </div>
 
@@ -75,11 +139,40 @@ export default function MediaLibrary({ embedded = false }) {
         <button onClick={() => setTab("course")} className={`px-4 py-2 rounded-xl text-xs font-bold border ${tab === "course" ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-white dark:bg-[#1E1417] border-ink/10 dark:border-white/10"}`}>
           🎓 {t("كورسات وتلمذة", "Courses & Studies")} ({items.filter((i) => i.type === "course").length})
         </button>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("ابحث...", "Search...")} className="field-input max-w-xs text-xs" />
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("ابحث باسم الترنيمة أو أي كلمة جواها...", "Search by title or lyrics...")} className="field-input flex-1 min-w-[200px] max-w-md text-xs" />
       </div>
 
+      {tab === "hymn" && search.trim() && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-body bg-sand-50 dark:bg-white/5 border border-ink/10 dark:border-white/10 rounded-xl px-3.5 py-2">
+          <span className="opacity-70">{t("مش لاقيها جوه المكتبة؟ ابحث عنها فوراً:", "Not in library yet? Search externally:")}</span>
+          <a
+            href={`https://www.google.com/search?q=${encodeURIComponent(`كلمات ترنيمة ${search.trim()}`)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="font-bold text-teal-900 dark:text-gold-400 underline"
+          >
+            🔎 Google
+          </a>
+          <a
+            href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`ترنيمة ${search.trim()}`)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="font-bold text-bad underline"
+          >
+            ▶️ YouTube
+          </a>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
-        <div className="card p-10 text-center text-sm opacity-50">{t("لا توجد عناصر مضافة هنا بعد.", "Nothing added here yet.")}</div>
+        <div className="card p-10 text-center space-y-2 text-sm opacity-60">
+          <p>{t("لا توجد عناصر مطابقة حالياً.", "Nothing found here yet.")}</p>
+          {tab === "hymn" && search.trim() && (
+            <p className="text-xs">
+              {t("تقدر تبحث عنها من Google أو YouTube فوق وتضيفها بضغطة واحدة للخدمة كلها!", "Search above on Google/YouTube and add it once for the whole team!")}
+            </p>
+          )}
+        </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
           {filtered.map((it) => {
@@ -142,6 +235,34 @@ export default function MediaLibrary({ embedded = false }) {
             <div className="flex gap-2">
               <button className="flex-1 bg-teal-900 text-sand-50 py-2.5 rounded-xl font-bold text-sm">{t("حفظ", "Save")}</button>
               <button type="button" onClick={() => setShowForm(false)} className="px-4 border rounded-xl text-sm">{t("إلغاء", "Cancel")}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showBulk && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowBulk(false)}>
+          <form onSubmit={importBulkHymns} className="card max-w-lg w-full p-6 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display font-bold text-lg text-teal-950 dark:text-gold-400">
+              📥 {t("إضافة عدة ترانيم دفعة واحدة", "Bulk Import Hymns")}
+            </h3>
+            <p className="text-[11px] opacity-70 leading-5">
+              {t("اكتب عنوان كل ترنيمة في أول سطر وبعده كلماتها، وافصل بين كل ترنيمة والتانية بسطر فيه ", "First line = title, rest = lyrics. Separate hymns with ")}
+              <code className="px-1 bg-sand-100 dark:bg-white/10 rounded">---</code>
+            </p>
+            <textarea
+              rows={9}
+              required
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={"عنوان الترنيمة الأولى\nكلمات الترنيمة الأولى...\n---\nعنوان الترنيمة الثانية\nكلمات الترنيمة الثانية..."}
+              className="field-input resize-none text-xs"
+            />
+            <div className="flex gap-2">
+              <button disabled={bulkSaving} className="flex-1 bg-gold-500 text-teal-950 py-2.5 rounded-xl font-bold text-sm">
+                {bulkSaving ? t("جاري الإضافة...", "Importing...") : t("حفظ كل الترانيم", "Import All")}
+              </button>
+              <button type="button" onClick={() => setShowBulk(false)} className="px-4 border rounded-xl text-sm">{t("إلغاء", "Cancel")}</button>
             </div>
           </form>
         </div>
