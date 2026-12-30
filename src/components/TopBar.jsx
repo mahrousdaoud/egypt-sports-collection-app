@@ -50,6 +50,8 @@ function resolveNotifLink(n) {
   if (n.type === "join_approved") return "/?tab=home";
   if (n.type === "birthday") return "/?tab=home";
   if (n.type === "occasion") return "/?tab=home";
+  if (n.type === "spiritual_report") return "/admin?tab=spiritual";
+  if (n.type === "spiritual_reminder") return "/?tab=home";
   if (n.type === "warehouse") return "/warehouse";
   if (n.type === "prayer") return "/prayers";
   if (n.type === "poll") return "/?tab=community";
@@ -438,7 +440,11 @@ export default function TopBar({ title }) {
                                             ? t("💌 اقتراح/شكوى", "💌 Feedback")
                                             : n.type === "occasion"
                                               ? t("🎉 مناسبة وعيد", "🎉 Feast")
-                                              : n.type === "birthday"
+                                              : n.type === "spiritual_report"
+                                                ? t("🕊️ متابعة روحية", "🕊️ Spiritual")
+                                                : n.type === "spiritual_reminder"
+                                                  ? t("🕊️ تذكير يومي", "🕊️ Reminder")
+                                                  : n.type === "birthday"
                                   ? t("🎂 عيد ميلاد", "🎂 Birthday")
                                   : n.targetTeamId === "all"
                                     ? t("📢 عام للجميع", "📢 All")

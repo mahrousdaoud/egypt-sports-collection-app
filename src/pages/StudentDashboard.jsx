@@ -19,6 +19,7 @@ import MediaLibrary from "./MediaLibrary";
 import CommunityGroup from "../components/CommunityGroup";
 import MentionText from "../components/MentionText";
 import DailyVerseCard from "../components/DailyVerseCard";
+import DailyQuietTimeCard from "../components/DailyQuietTimeCard";
 import OccasionBanner from "../components/OccasionBanner";
 import MeetingTasks from "../components/MeetingTasks";
 import CertificateModal from "../components/CertificateModal";
@@ -438,6 +439,8 @@ export default function StudentDashboard() {
         {activeTab === "home" && (
           <div className="space-y-5">
             <DailyVerseCard streak={attendanceStreak} />
+
+            <DailyQuietTimeCard onNavigateTab={setActiveTab} />
 
             {/* وصول سريع لأقسام الخدمة التفاعلية */}
             <section className="grid grid-cols-3 sm:grid-cols-6 gap-2">

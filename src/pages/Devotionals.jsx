@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
+import { addDoc, arrayUnion, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
@@ -212,6 +212,11 @@ export default function Devotionals({ embedded = false }) {
     await updateDoc(doc(db, "devotionals", item.id), { reactions, reactionNames }).catch(() => {});
   };
 
+  const markDevotionalRead = async (item) => {
+    if (!user || (item.readBy || []).includes(user.uid)) return;
+    await updateDoc(doc(db, "devotionals", item.id), { readBy: arrayUnion(user.uid) }).catch(() => {});
+  };
+
   const remove = async (item) => {
     if (!confirm(t(`متأكد إنك عايز تحذف التأمل "${item.title}"؟`, `Delete "${item.title}"?`))) return;
     await deleteDoc(doc(db, "devotionals", item.id));
@@ -336,13 +341,28 @@ export default function Devotionals({ embedded = false }) {
                 )}
 
                 <div className="pt-2 border-t border-ink/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-                  <ReactionBar
-                    reactions={it.reactions}
-                    reactionNames={it.reactionNames}
-                    emojis={REACTIONS}
-                    currentUserId={user?.uid}
-                    onToggle={(em) => toggleReaction(it, em)}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReactionBar
+                      reactions={it.reactions}
+                      reactionNames={it.reactionNames}
+                      emojis={REACTIONS}
+                      currentUserId={user?.uid}
+                      onToggle={(em) => toggleReaction(it, em)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => markDevotionalRead(it)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-body font-bold border transition whitespace-nowrap ${
+                        (it.readBy || []).includes(user?.uid)
+                          ? "bg-good/15 text-good border-good/40"
+                          : "bg-sand-50 dark:bg-white/5 border-ink/10 dark:border-white/15 hover:bg-good/10"
+                      }`}
+                    >
+                      {(it.readBy || []).includes(user?.uid)
+                        ? `✓ ${t("قرأت التأمل", "Read")} (${(it.readBy || []).length})`
+                        : `📖 ${t("تمت القراءة؟", "Mark Read")}`}
+                    </button>
+                  </div>
                   <DevotionalShareBar item={it} t={t} />
                 </div>
 

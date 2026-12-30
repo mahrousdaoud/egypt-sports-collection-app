@@ -18,6 +18,7 @@ import AdminAccess from "../components/admin/AdminAccess";
 import AdminSettings from "../components/admin/AdminSettings";
 import AdminFollowUpRadar from "../components/admin/AdminFollowUpRadar";
 import AdminBackupSummary from "../components/admin/AdminBackupSummary";
+import AdminDailySpiritualReport from "../components/admin/AdminDailySpiritualReport";
 import Warehouse from "./Warehouse";
 import Leaders from "./Leaders";
 import Reports from "./Reports";
@@ -86,6 +87,7 @@ export default function AdminDashboard() {
       ["students", t("👥 الأعضاء والمدارس", "👥 Members"), <AdminStudents />],
       ["attendance", t("✅ الحضور والنقاط", "✅ Attendance"), <AdminAttendance />],
       ["followup", t("🔔 رادار الافتقاد", "🔔 Follow-Up"), <AdminFollowUpRadar />],
+      ["spiritual", t("🕊️ متابعة الخلوة والتأمل", "🕊️ Spiritual Report"), <AdminDailySpiritualReport />],
       ["availability", t("📋 جدول التأكيد والاعتذار", "📋 RSVP Schema"), <AdminAvailability />],
     ] : []),
     ...((isFullTeamOrSchool || isExcuseOfficer) ? [
