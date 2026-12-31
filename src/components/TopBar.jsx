@@ -7,6 +7,7 @@ import { useSettings } from "../context/AppSettingsContext";
 import { isBirthdayToday } from "../lib/constants";
 import { sendAppNotification } from "../lib/notifications";
 import { getTodayOccasion } from "../lib/occasions";
+import { ensureTodayBibleQuizPublished } from "../lib/autoDailyQuiz";
 import {
   getNotificationPermission,
   getPushDiagnostics,
@@ -114,6 +115,12 @@ export default function TopBar({ title }) {
       isSuperAdmin,
     });
   }, [user?.uid, profile?.teamId, isSuperAdmin]);
+
+  // نشر 5 أسئلة يومية عشوائية من الكتاب المقدس تلقائياً مرة واحدة يومياً (بمعرّفات ثابتة منعاً للتكرار)
+  useEffect(() => {
+    if (!user || (!isSuperAdmin && !isTeamAdmin)) return;
+    ensureTodayBibleQuizPublished().catch(() => {});
+  }, [user?.uid, isSuperAdmin, isTeamAdmin]);
 
   // إشعار تلقائي في كل مناسبة مسيحية أو رأس السنة (مرة واحدة فقط للجميع بدون تكرار!)
   useEffect(() => {

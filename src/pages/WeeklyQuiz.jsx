@@ -6,6 +6,7 @@ import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
 import CertificateModal from "../components/CertificateModal";
 import { sendAppNotification } from "../lib/notifications";
+import { ensureTodayBibleQuizPublished, getTodayDateKey } from "../lib/autoDailyQuiz";
 
 const makeEmptyQuestion = () => ({
   question: "",
@@ -26,9 +27,38 @@ export default function WeeklyQuiz({ embedded = false }) {
   const [showCert, setShowCert] = useState(false);
   const [openAnswersFor, setOpenAnswersFor] = useState({});
   const [answerFilter, setAnswerFilter] = useState("all"); // "all" | "correct" | "wrong"
+  const [scopeView, setScopeView] = useState("today"); // "today" | "all"
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoMsg, setAutoMsg] = useState("");
   const [drafts, setDrafts] = useState([makeEmptyQuestion()]);
+  const todayKey = getTodayDateKey();
 
   const canManage = isSuperAdmin || isTeamAdmin;
+
+  // نشر 5 أسئلة النهاردة تلقائياً لأول أدمن يفتح الصفحة اليوم (معرّفات ثابتة = صفر تكرار)
+  useEffect(() => {
+    if (!user || !canManage) return;
+    ensureTodayBibleQuizPublished({ dateKey: todayKey }).catch(() => {});
+  }, [user?.uid, canManage, todayKey]);
+
+  const triggerAutoToday = async () => {
+    setAutoBusy(true);
+    setAutoMsg("");
+    try {
+      const res = await ensureTodayBibleQuizPublished({ dateKey: todayKey });
+      setAutoMsg(
+        res.created
+          ? `✅ ${t("تم نشر 5 أسئلة من الكتاب المقدس لليوم وإرسال الإشعار للجميع!", "5 daily Bible questions published!")}`
+          : `ℹ️ ${t("أسئلة اليوم الـ 5 منشورة بالفعل.", "Today's 5 questions are already published.")}`
+      );
+      setScopeView("today");
+      setTimeout(() => setAutoMsg(""), 4000);
+    } catch (err) {
+      setAutoMsg(`❌ ${err.message}`);
+    } finally {
+      setAutoBusy(false);
+    }
+  };
 
   useEffect(() => {
     const u1 = onSnapshot(query(collection(db, "quizzes"), orderBy("createdAt", "desc")), (snap) => {
@@ -46,23 +76,34 @@ export default function WeeklyQuiz({ embedded = false }) {
     return map;
   }, [answers, user?.uid]);
 
-  // إجمالي النقاط الصحيحة للمستخدم وهل قفّل كل أسئلة المسابقة صح؟
-  const activeQuizIds = useMemo(() => new Set(quizzes.map((q) => q.id)), [quizzes]);
+  const todayQuizzes = useMemo(() => {
+    return quizzes.filter((q) => {
+      if (q.dateKey === todayKey) return true;
+      const dt = q.createdAt?.toDate?.();
+      if (!dt) return false;
+      return getTodayDateKey(dt) === todayKey;
+    });
+  }, [quizzes, todayKey]);
+
+  const visibleQuizzes = scopeView === "today" && todayQuizzes.length > 0 ? todayQuizzes : quizzes;
+
+  // إجمالي النقاط الصحيحة للمستخدم وهل قفّل كل الأسئلة الظاهرة (5/5 النهاردة!) صح؟
+  const activeQuizIds = useMemo(() => new Set(visibleQuizzes.map((q) => q.id)), [visibleQuizzes]);
   const myCorrectCount = useMemo(
-    () => quizzes.filter((q) => myAnswers[q.id]?.isCorrect === true).length,
-    [quizzes, myAnswers]
+    () => visibleQuizzes.filter((q) => myAnswers[q.id]?.isCorrect === true).length,
+    [visibleQuizzes, myAnswers]
   );
   const myQuizPoints = useMemo(
-    () => quizzes.reduce((sum, q) => sum + (myAnswers[q.id]?.isCorrect ? Number(myAnswers[q.id]?.pointsEarned || q.points || 2) : 0), 0),
-    [quizzes, myAnswers]
+    () => visibleQuizzes.reduce((sum, q) => sum + (myAnswers[q.id]?.isCorrect ? Number(myAnswers[q.id]?.pointsEarned || q.points || 2) : 0), 0),
+    [visibleQuizzes, myAnswers]
   );
-  const isQuizMaster = quizzes.length > 0 && myCorrectCount === quizzes.length;
+  const isQuizMaster = visibleQuizzes.length > 0 && myCorrectCount === visibleQuizzes.length;
 
   // لوحة المشاركين: تعرض كل من حل (صح وغلط!) وليس الصح فقط
   const leaderboard = useMemo(() => {
     const map = {};
     answers.forEach((a) => {
-      if (quizzes.length > 0 && !activeQuizIds.has(a.quizId)) return;
+      if (visibleQuizzes.length > 0 && !activeQuizIds.has(a.quizId)) return;
       if (!map[a.userId]) {
         map[a.userId] = {
           userId: a.userId,
@@ -85,7 +126,7 @@ export default function WeeklyQuiz({ embedded = false }) {
     return Object.values(map).sort(
       (x, y) => y.score - x.score || y.correct - x.correct || y.total - x.total
     );
-  }, [answers, quizzes.length, activeQuizIds]);
+  }, [answers, visibleQuizzes.length, activeQuizIds]);
 
   const updateDraft = (dIdx, patch) => {
     setDrafts((prev) => prev.map((d, i) => (i === dIdx ? { ...d, ...patch } : d)));
@@ -172,12 +213,12 @@ export default function WeeklyQuiz({ embedded = false }) {
       createdAt: serverTimestamp(),
     });
 
-    // أول ما العضو يحل آخر سؤال ويكون قفّل كل الأسئلة صح -> تظهرله شهادة التقدير فوراً تلقائياً!
-    if (isCorrect && quizzes.length > 0) {
-      const nextCorrect = quizzes.filter((q) =>
+    // أول ما العضو يحل آخر سؤال ويكون قفّل كل الأسئلة الظاهرة صح -> تظهرله شهادة التقدير فوراً تلقائياً!
+    if (isCorrect && visibleQuizzes.length > 0) {
+      const nextCorrect = visibleQuizzes.filter((q) =>
         q.id === quiz.id ? true : myAnswers[q.id]?.isCorrect === true
       ).length;
-      if (nextCorrect === quizzes.length) {
+      if (nextCorrect === visibleQuizzes.length) {
         setTimeout(() => setShowCert(true), 450);
       }
     }
@@ -195,13 +236,47 @@ export default function WeeklyQuiz({ embedded = false }) {
           </p>
         </div>
         {canManage && (
-          <button
-            onClick={() => { setDrafts([makeEmptyQuestion()]); setShowForm(true); }}
-            className="bg-gold-500 text-teal-950 px-4 py-2 rounded-xl text-xs font-bold shadow"
-          >
-            + {t("إضافة سؤال / أسئلة", "Add Questions")}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={autoBusy}
+              onClick={triggerAutoToday}
+              className="bg-white/15 hover:bg-white/25 text-sand-50 px-3.5 py-2 rounded-xl text-xs font-bold"
+            >
+              {autoBusy ? t("جاري النشر...", "Publishing...") : `✨ ${t("أسئلة الكتاب اليومية (5)", "Publish Today's 5")}`}
+            </button>
+            <button
+              onClick={() => { setDrafts([makeEmptyQuestion()]); setShowForm(true); }}
+              className="bg-gold-500 text-teal-950 px-4 py-2 rounded-xl text-xs font-bold shadow"
+            >
+              + {t("إضافة سؤال / أسئلة", "Add Questions")}
+            </button>
+          </div>
         )}
+      </div>
+
+      {autoMsg && <p className="text-xs font-bold text-center text-teal-900 dark:text-gold-400">{autoMsg}</p>}
+
+      {/* التبديل بين أسئلة اليوم الـ 5 التلقائية وكل الأسئلة */}
+      <div className="flex flex-wrap gap-2 items-center">
+        <button
+          type="button"
+          onClick={() => setScopeView("today")}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+            scopeView === "today" ? "bg-teal-900 text-sand-50 border-teal-900" : "bg-white dark:bg-[#1E1417] border-ink/10 dark:border-white/10"
+          }`}
+        >
+          📅 {t(`أسئلة النهاردة (${todayQuizzes.length})`, `Today (${todayQuizzes.length})`)}
+        </button>
+        <button
+          type="button"
+          onClick={() => setScopeView("all")}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+            scopeView === "all" ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-white dark:bg-[#1E1417] border-ink/10 dark:border-white/10"
+          }`}
+        >
+          📚 {t(`كل الأسئلة (${quizzes.length})`, `All Questions (${quizzes.length})`)}
+        </button>
       </div>
 
       {/* بانر التهنئة والشهادة التلقائية لكل من قفّل المسابقة كلها صح */}
@@ -212,7 +287,7 @@ export default function WeeklyQuiz({ embedded = false }) {
               🎉 {t(`مبروك يا ${profile?.name?.split(" ")[0] || "بطل"}! قفّلت المسابقة كلها صح!`, "Congrats! You aced the entire quiz!")}
             </p>
             <p className="text-xs font-body font-semibold mt-0.5">
-              {t(`جاوبت ${myCorrectCount} من ${quizzes.length} صح · إجمالي ${myQuizPoints} نقطة`, `${myCorrectCount}/${quizzes.length} correct · ${myQuizPoints} pts`)}
+              {t(`جاوبت ${myCorrectCount} من ${visibleQuizzes.length} صح · إجمالي ${myQuizPoints} نقطة`, `${myCorrectCount}/${visibleQuizzes.length} correct · ${myQuizPoints} pts`)}
             </p>
           </div>
           <button
@@ -243,7 +318,7 @@ export default function WeeklyQuiz({ embedded = false }) {
             {leaderboard
               .filter((r) => answerFilter === "all" ? true : answerFilter === "correct" ? r.correct > 0 : r.wrong > 0)
               .map((row, idx) => {
-                const mastered = quizzes.length > 0 && row.correct === quizzes.length;
+                const mastered = visibleQuizzes.length > 0 && row.correct === visibleQuizzes.length;
                 return (
                   <div key={row.userId} className={`rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 border ${mastered ? "bg-gold-500/15 border-gold-500/50" : "bg-sand-50 dark:bg-white/5 border-ink/5 dark:border-white/10"}`}>
                     <div className="flex items-center gap-2 min-w-0">
@@ -268,7 +343,7 @@ export default function WeeklyQuiz({ embedded = false }) {
       )}
 
       <div className="space-y-4">
-        {quizzes.map((q) => {
+        {visibleQuizzes.map((q) => {
           const mine = myAnswers[q.id];
           const qAnswers = answers
             .filter((a) => a.quizId === q.id)
@@ -373,11 +448,11 @@ export default function WeeklyQuiz({ embedded = false }) {
         teamName={profile?.teamName || ""}
         year={new Date().getFullYear()}
         title="شهادة تفوّق — السؤال اليومي"
-        customNote={`تقديراً لتفوقه وإجابته الصحيحة على جميع أسئلة السؤال اليومي (${quizzes.length}/${quizzes.length}) في خدمة الرياضة بمصر!`}
+        customNote={`تقديراً لتفوقه وإجابته الصحيحة على جميع أسئلة السؤال اليومي (${visibleQuizzes.length}/${visibleQuizzes.length}) في خدمة الرياضة بمصر!`}
         verse="«تعلّموا... وتشددوا وتشجعوا في كلمة الرب»"
         badge1={{ label: "الفريق", val: profile?.teamName || "—" }}
-        badge2={{ label: "النتيجة", val: `${myCorrectCount} / ${quizzes.length} صح` }}
-        badge3={{ label: "نقاط المسابقة", val: `${myQuizPoints} نقطة` }}
+        badge2={{ label: "النتيجة", val: `${myCorrectCount} / ${visibleQuizzes.length} صح` }}
+        badge3={{ label: "نقاط اليوم", val: `${myQuizPoints} نقطة` }}
         filePrefix="quiz_certificate"
       />
 
