@@ -31,7 +31,7 @@ export default function GlobalSearchModal({ open, onClose }) {
         drills: dr.docs.map((x) => ({ id: x.id, ...x.data() })),
         reports: r.docs.map((x) => ({ id: x.id, ...x.data() })),
         media: me.docs.map((x) => ({ id: x.id, ...x.data() })),
-        members: st.docs.map((x) => ({ id: x.id, ...x.data() })),
+        members: st.docs.map((x) => ({ id: x.id, ...x.data() })).filter((x) => !x.blocked && x.approvalStatus !== "rejected"),
       });
       setLoading(false);
     });

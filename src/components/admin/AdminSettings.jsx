@@ -5,6 +5,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
 import { DEFAULT_SCHOOLS, DEFAULT_TEAMS, normalizeArabicTeamName } from "../../lib/constants";
 import { isAdminEmail } from "../../lib/firebase";
+import { setMemberBlockedState } from "../../lib/memberCleanup";
 
 export default function AdminSettings() {
   const { isSuperAdmin, teams, mergedTeams, schools, mergedSchools } = useAuth();
@@ -98,7 +99,7 @@ export default function AdminSettings() {
     if (!confirm(msg)) return;
     setBusy(`blk_${s.id}`);
     try {
-      await updateDoc(doc(db, "students", s.id), { blocked: next });
+      await setMemberBlockedState(s, next);
     } finally {
       setBusy("");
     }

@@ -33,7 +33,7 @@ export default function AdminAvailability() {
     else if (adminTeamIds.length > 0) q = query(collection(db, "students"), where("teamId", "in", adminTeamIds.slice(0, 10)));
     else if (adminSchoolIds.length > 0) q = query(collection(db, "students"), where("schoolId", "in", adminSchoolIds.slice(0, 10)));
     else return;
-    return onSnapshot(q, (snap) => setStudents(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+    return onSnapshot(q, (snap) => setStudents(snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.blocked && x.approvalStatus !== "rejected")));
   }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
 
   useEffect(() => {

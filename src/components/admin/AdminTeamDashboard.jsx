@@ -25,7 +25,7 @@ export default function AdminTeamDashboard({ onJumpToTab }) {
   const [selectedMonth, setSelectedMonth] = useState(0); // 0 = كل الشهور
 
   useEffect(() => {
-    const done = (s) => setStudents(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+    const done = (s) => setStudents(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.blocked && x.approvalStatus !== "rejected"));
     if (isSuperAdmin) return onSnapshot(query(collection(db, "students"), orderBy("name", "asc")), done);
     if (adminTeamIds.length > 0) return onSnapshot(query(collection(db, "students"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
     if (adminSchoolIds.length > 0) return onSnapshot(query(collection(db, "students"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);

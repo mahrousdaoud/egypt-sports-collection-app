@@ -22,7 +22,7 @@ export default function AdminPayments() {
 
   useEffect(() => {
     const done = (s) => {
-      const x = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const x = s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((m) => !m.blocked && m.approvalStatus !== "rejected");
       setStudents(x);
       setSelectedId((p) => p || x[0]?.id || "");
     };

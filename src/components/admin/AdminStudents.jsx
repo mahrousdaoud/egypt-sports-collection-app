@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, deleteDoc, doc, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
+import { deleteMemberCompletely } from "../../lib/memberCleanup";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
 import StudentDetailModal from "./StudentDetailModal";
@@ -68,9 +69,9 @@ export default function AdminStudents() {
     return map;
   }, [attendance, currentYear]);
 
-  const remove = async (id, name) => {
-    if (confirm(t(`متأكد إنك عايز تمسح ${name}؟`, `Delete ${name}?`))) {
-      await deleteDoc(doc(db, "students", id));
+  const remove = async (student) => {
+    if (confirm(t(`متأكد إنك عايز تحذف "${student.name}" نهائياً من التطبيق وكل أعياد الميلاد والسجلات؟`, `Permanently delete "${student.name}" from the entire app?`))) {
+      await deleteMemberCompletely(student);
     }
   };
 
@@ -238,7 +239,7 @@ export default function AdminStudents() {
                   </td>
                   {isSuperAdmin && (
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <button onClick={(e) => { e.stopPropagation(); remove(s.id, s.name); }} className="text-bad text-xs font-bold">{t("حذف", "Del")}</button>
+                      <button onClick={(e) => { e.stopPropagation(); remove(s); }} className="text-bad text-xs font-bold">{t("حذف", "Del")}</button>
                     </td>
                   )}
                 </tr>

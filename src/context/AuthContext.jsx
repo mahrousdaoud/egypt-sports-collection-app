@@ -1,45 +1,19 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { signInWithPopup, signOut as firebaseSignOut, onAuthStateChanged } from "firebase/auth";
-import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { collection, doc, getDoc, onSnapshot, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { auth, googleProvider, db, isAdminEmail } from "../lib/firebase";
 import { sendAppNotification } from "../lib/notifications";
-import { calculateAge, mergeSchoolsWithDefaults, mergeTeamsWithDefaults, parseMonthDay } from "../lib/constants";
+import { calculateAge, mergeSchoolsWithDefaults, mergeTeamsWithDefaults } from "../lib/constants";
+import { purgeStalePublicEntries, syncUserPublicLists } from "../lib/memberCleanup";
 
 const AuthContext = createContext(null);
 
 async function syncPublicBirthday(uid, data) {
-  const md = parseMonthDay(data.birthDate);
-  if (!md) return;
-  try {
-    await setDoc(doc(db, "publicBirthdays", uid), {
-      userId: uid,
-      name: data.name || "",
-      teamId: data.teamId || "",
-      teamName: data.teamName || "",
-      photoURL: data.photoURL || "",
-      birthMonth: md.month,
-      birthDay: md.day,
-    });
-  } catch (e) {
-    console.warn("Could not sync publicBirthday:", e);
-  }
+  return syncUserPublicLists(uid, data);
 }
 
-/**
- * مزامنة الاسم والصورة والفريق فقط (بدون أي بيانات خاصة) لعرض أسماء وصور المتفاعلين الحقيقية لكل الناس
- */
 async function syncPublicMember(uid, data) {
-  if (!uid || !data?.name) return;
-  try {
-    await setDoc(doc(db, "publicMembers", uid), {
-      userId: uid,
-      name: data.name || "",
-      teamName: data.teamName || "",
-      photoURL: data.photoURL || "",
-    });
-  } catch (e) {
-    console.warn("Could not sync publicMember:", e);
-  }
+  return syncUserPublicLists(uid, data);
 }
 
 export function AuthProvider({ children }) {
@@ -197,24 +171,13 @@ export function AuthProvider({ children }) {
 
   const isSuperAdmin = !!user && !profile?.blocked && (isAdminEmail(user.email) || !!profile?.isAdmin);
 
-  // مزامنة تلقائية مرة واحدة للأدمن العام لملء أسماء وصور كل الأعضاء القدامى في publicMembers و publicBirthdays
-  // حتى تظهر أسماء وصور كل المتفاعلين وأعياد ميلاد كل المسجلين في التطبيق فوراً!
+  // تنظيف ومزامنة تلقائية للأدمن العام: يمسح أي شخص محذوف أو محظور من أعياد الميلاد والمنشن فوراً، ويضيف أي عضو نشط ناقص
   useEffect(() => {
     if (!isSuperAdmin) return;
-    const key = "rabita_public_members_and_bdays_synced_v2";
-    if (localStorage.getItem(key)) return;
-    getDocs(collection(db, "students"))
-      .then((snap) => {
-        const jobs = [];
-        snap.docs.forEach((d) => {
-          const data = d.data();
-          if (data.blocked || !data.name) return;
-          jobs.push(syncPublicMember(d.id, data));
-          if (data.birthDate) jobs.push(syncPublicBirthday(d.id, data));
-        });
-        return Promise.all(jobs);
-      })
-      .then(() => localStorage.setItem(key, "1"))
+    const key = "rabita_public_cleanup_v3";
+    if (sessionStorage.getItem(key)) return;
+    purgeStalePublicEntries()
+      .then(() => sessionStorage.setItem(key, "1"))
       .catch(() => {});
   }, [isSuperAdmin]);
   const adminTeamIds = Array.from(new Set([

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
+import { setMemberBlockedState } from "../../lib/memberCleanup";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
 import {
@@ -143,7 +144,7 @@ export default function StudentDetailModal({ student, onClose }) {
   const toggleBlock = async () => {
     const next = !blocked;
     setBlocked(next);
-    await updateDoc(doc(db, "students", student.id), { blocked: next });
+    await setMemberBlockedState(student, next);
   };
 
   const rows = [
