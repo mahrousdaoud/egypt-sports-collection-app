@@ -442,6 +442,14 @@ export default function StudentDashboard() {
           <div className="space-y-5">
             <DailyVerseCard streak={attendanceStreak} />
 
+            {/* تذكير سريع فقط للأعضاء اللي لسه مسجلوش تاريخ ميلادهم */}
+            {!profile?.birthDate && (
+              <MissingBirthdayBanner
+                onSave={(bd) => updateProfileData({ birthDate: bd })}
+                t={t}
+              />
+            )}
+
             <DailyQuietTimeCard onNavigateTab={setActiveTab} />
 
             {/* وصول سريع لأقسام الخدمة التفاعلية */}
@@ -1139,6 +1147,53 @@ function ProfileRow({ label, value, dir }) {
       <span className="opacity-55">{label}</span>
       <span className="font-semibold text-left" dir={dir}>{value}</span>
     </div>
+  );
+}
+
+function MissingBirthdayBanner({ onSave, t }) {
+  const [bd, setBd] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!bd) return;
+    setSaving(true);
+    try {
+      await onSave(bd);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="card p-4 border-2 border-gold-500 bg-gold-500/10 flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-0.5 min-w-0">
+        <p className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+          🎂 {t("تاريخ ميلادك لسه مش مسجل!", "Your birthday isn't saved yet!")}
+        </p>
+        <p className="font-body text-xs opacity-75">
+          {t("أضفه دلوقتي في ثانية عشان اسمك يظهر في قسم أعياد الميلاد ونحتفل بيك 🎉", "Add it now so you appear in the Birthdays board 🎉")}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <input
+          type="date"
+          required
+          value={bd}
+          onChange={(e) => setBd(e.target.value)}
+          className="field-input py-1.5 text-xs w-auto"
+        />
+        <button
+          type="submit"
+          disabled={saving || !bd}
+          className="bg-gold-500 hover:bg-gold-600 text-teal-950 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap disabled:opacity-50"
+        >
+          {saving ? "..." : t("حفظ", "Save")}
+        </button>
+      </div>
+    </form>
   );
 }
 

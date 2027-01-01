@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
-import { setMemberBlockedState } from "../../lib/memberCleanup";
+import { setMemberBlockedState, syncUserPublicLists } from "../../lib/memberCleanup";
+import { calculateAge } from "../../lib/constants";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
 import {
@@ -37,6 +38,8 @@ export default function StudentDetailModal({ student, onClose }) {
   const [liveReportsAdmin, setLiveReportsAdmin] = useState(!!student?.reportsAdmin);
   const [liveDevotionalAdmin, setLiveDevotionalAdmin] = useState(!!student?.devotionalAdmin);
   const [liveBirthdayAdmin, setLiveBirthdayAdmin] = useState(!!student?.birthdayAdmin);
+  const [birthDateInput, setBirthDateInput] = useState(student?.birthDate || "");
+  const [savingBd, setSavingBd] = useState(false);
   const [showCert, setShowCert] = useState(false);
 
   useEffect(() => {
@@ -145,6 +148,22 @@ export default function StudentDetailModal({ student, onClose }) {
     const next = !blocked;
     setBlocked(next);
     await setMemberBlockedState(student, next);
+  };
+
+  const saveBirthDate = async () => {
+    if (!birthDateInput) return;
+    setSavingBd(true);
+    try {
+      const autoAge = calculateAge(birthDateInput);
+      const patch = { birthDate: birthDateInput, ...(autoAge !== null ? { age: autoAge } : {}) };
+      await updateDoc(doc(db, "students", student.id), patch);
+      await syncUserPublicLists(student.id, { ...student, ...patch, blocked });
+      alert(t("تم حفظ تاريخ الميلاد ومزامنته في أعياد الميلاد ✓", "Birthday saved & synced ✓"));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingBd(false);
+    }
   };
 
   const rows = [
@@ -276,6 +295,25 @@ export default function StudentDetailModal({ student, onClose }) {
 
         {isSuperAdmin && (
           <div className="space-y-3 pt-2 border-t border-ink/10 dark:border-white/10">
+            <div className="flex flex-wrap justify-between items-center gap-2 text-xs font-body bg-gold-500/10 p-2.5 rounded-xl border border-gold-500/30">
+              <span className="font-bold text-teal-950 dark:text-gold-400">🎂 {t("تعديل / إضافة تاريخ الميلاد:", "Set Birthday:")}</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={birthDateInput}
+                  onChange={(e) => setBirthDateInput(e.target.value)}
+                  className="field-input w-auto py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={savingBd || !birthDateInput}
+                  onClick={saveBirthDate}
+                  className="bg-gold-500 text-teal-950 px-3 py-1.5 rounded-lg font-bold disabled:opacity-45"
+                >
+                  {savingBd ? "..." : t("حفظ", "Save")}
+                </button>
+              </div>
+            </div>
             <div className="flex justify-between items-center gap-3 text-xs font-body">
               <span className="font-bold">{t("نقل لمدرسة:", "School:")}</span>
               <select value={schoolId} onChange={assignSchool} className="field-input w-auto py-1 text-xs">

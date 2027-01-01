@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { deleteMemberCompletely } from "../../lib/memberCleanup";
+import { sendAppNotification } from "../../lib/notifications";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
 import StudentDetailModal from "./StudentDetailModal";
@@ -25,6 +26,7 @@ export default function AdminStudents() {
   const [committeeFilter, setCommitteeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [selected, setSelected] = useState(null);
+  const [sendingReminders, setSendingReminders] = useState(false);
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -79,14 +81,44 @@ export default function AdminStudents() {
     isSuperAdmin || adminTeamIds.includes(s.teamId) || (s.schoolId && adminSchoolIds.includes(s.schoolId))
   );
 
+  const missingBirthdayMembers = scoped.filter((s) => !s.blocked && s.approvalStatus !== "rejected" && !s.birthDate);
+
+  const sendBirthdayReminders = async () => {
+    if (!missingBirthdayMembers.length) return;
+    if (!confirm(t(`إرسال تذكير خاص لـ ${missingBirthdayMembers.length} عضو لإضافة تاريخ ميلادهم؟`, `Send reminder to ${missingBirthdayMembers.length} members?`))) return;
+    setSendingReminders(true);
+    try {
+      await Promise.all(
+        missingBirthdayMembers.map((m) =>
+          sendAppNotification({
+            title: "🎂 سجّل تاريخ ميلادك عشان نحتفل بيك!",
+            body: "افتح الصفحة الرئيسية وهتلاقي خانة تضيف فيها تاريخ ميلادك في ثانية عشان يظهر في قسم أعياد الميلاد 🎉",
+            targetUserId: m.id,
+            type: "birthday",
+            link: "/?tab=home",
+            createdBy: "إدارة خدمة الرياضة بمصر",
+          }).catch(() => {})
+        )
+      );
+      alert(t(`تم إرسال التذكير لـ ${missingBirthdayMembers.length} عضو ✓`, `Reminders sent ✓`));
+    } finally {
+      setSendingReminders(false);
+    }
+  };
+
   const filtered = scoped.filter((s) => {
     const q = `${s.name} ${s.teamName} ${s.schoolName || ""} ${s.region} ${s.phone} ${s.whatsapp || ""}`.toLowerCase();
+    const matchStatus = !statusFilter
+      ? true
+      : statusFilter === "no_birthday"
+        ? (!s.blocked && s.approvalStatus !== "rejected" && !s.birthDate)
+        : (s.memberStatus || "new_member") === statusFilter;
     return (
       q.includes(search.toLowerCase()) &&
       (!teamFilter || s.teamId === teamFilter) &&
       (!schoolFilter || s.schoolId === schoolFilter) &&
       (!committeeFilter || (s.committees || []).includes(committeeFilter)) &&
-      (!statusFilter || (s.memberStatus || "new_member") === statusFilter)
+      matchStatus
     );
   });
 
@@ -137,6 +169,32 @@ export default function AdminStudents() {
 
   return (
     <div className="space-y-4">
+      {missingBirthdayMembers.length > 0 && (
+        <div className="bg-gold-500/15 border border-gold-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-body">
+          <span className="font-bold text-teal-950 dark:text-gold-400">
+            🎂 {t(`فيه ${missingBirthdayMembers.length} عضو لسه مسجلوش تاريخ ميلادهم`, `${missingBirthdayMembers.length} members are missing birthdays`)}
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("no_birthday")}
+              className="bg-white dark:bg-[#1E1417] border border-gold-500/50 px-3 py-1.5 rounded-lg font-bold"
+            >
+              {t("عرضهم", "Show them")}
+            </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                disabled={sendingReminders}
+                onClick={sendBirthdayReminders}
+                className="bg-teal-900 text-sand-50 px-3 py-1.5 rounded-lg font-bold disabled:opacity-50"
+              >
+                {sendingReminders ? "..." : t("🔔 ابعت لهم تذكير خاص", "🔔 Remind them")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <input
           placeholder={t("دور بالاسم أو الموبايل أو الواتساب أو المنطقة...", "Search name, phone, region...")}
@@ -148,6 +206,7 @@ export default function AdminStudents() {
           <option value="">{t("كل الأعضاء", "All")}</option>
           <option value="old_member">{t("🏅 قدامى", "🏅 Existing")}</option>
           <option value="new_member">{t("🌱 جدد", "🌱 New")}</option>
+          <option value="no_birthday">{t(`🎂 بدون تاريخ ميلاد (${missingBirthdayMembers.length})`, `🎂 Missing birthday (${missingBirthdayMembers.length})`)}</option>
         </select>
         <select value={committeeFilter} onChange={(e) => setCommitteeFilter(e.target.value)} className="field-input w-auto text-xs">
           <option value="">{t("كل اللجان", "All Committees")}</option>
