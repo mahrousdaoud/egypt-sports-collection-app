@@ -444,7 +444,8 @@ service cloud.firestore {
     }
 
     match /quizAnswers/{answerId} {
-      allow read: if isNotBlocked();
+      allow read: if isNotBlocked() &&
+        (request.auth.uid == resource.data.get('userId', '') || isTeamOrSchoolLeader());
       allow create: if isNotBlocked() && request.resource.data.get('userId', '') == request.auth.uid;
       allow update, delete: if isSuperAdmin();
     }

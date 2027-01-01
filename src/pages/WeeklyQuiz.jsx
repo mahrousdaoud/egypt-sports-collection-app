@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
@@ -61,14 +61,18 @@ export default function WeeklyQuiz({ embedded = false }) {
   };
 
   useEffect(() => {
+    if (!user?.uid) return;
     const u1 = onSnapshot(query(collection(db, "quizzes"), orderBy("createdAt", "desc")), (snap) => {
       setQuizzes(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
-    const u2 = onSnapshot(collection(db, "quizAnswers"), (snap) => {
+    const ansQuery = canManage
+      ? collection(db, "quizAnswers")
+      : query(collection(db, "quizAnswers"), where("userId", "==", user.uid));
+    const u2 = onSnapshot(ansQuery, (snap) => {
       setAnswers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
     return () => { u1(); u2(); };
-  }, []);
+  }, [user?.uid, canManage]);
 
   const myAnswers = useMemo(() => {
     const map = {};
@@ -300,8 +304,8 @@ export default function WeeklyQuiz({ embedded = false }) {
         </section>
       )}
 
-      {/* لوحة المشاركين كاملة (الصح والغلط) */}
-      {leaderboard.length > 0 && (
+      {/* لوحة المشاركين كاملة (للأدمن فقط — الصح والغلط بالاسم) */}
+      {canManage && leaderboard.length > 0 && (
         <section className="card p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display font-bold text-teal-950 dark:text-gold-400">
@@ -358,7 +362,12 @@ export default function WeeklyQuiz({ embedded = false }) {
                   </span>
                   <h3 className="font-display font-bold text-base mt-1.5">{q.question}</h3>
                   <p className="text-[10px] opacity-55">
-                    {qAnswers.length} {t("مشاركة", "answers")} ({qAnswers.filter((a) => a.isCorrect).length} ✅ · {qAnswers.filter((a) => !a.isCorrect).length} ❌){q.closed ? ` · 🔒 ${t("مغلق", "Closed")}` : ""}
+                    {canManage
+                      ? `${qAnswers.length} ${t("مشاركة", "answers")} (${qAnswers.filter((a) => a.isCorrect).length} ✅ · ${qAnswers.filter((a) => !a.isCorrect).length} ❌)`
+                      : mine
+                        ? (mine.isCorrect ? `✅ ${t("إجابتك صحيحة", "Your answer is correct")}` : `❌ ${t("إجابتك غير صحيحة", "Your answer is wrong")}`)
+                        : t("اختر الإجابة الصحيحة", "Choose the correct answer")}
+                    {q.closed ? ` · 🔒 ${t("مغلق", "Closed")}` : ""}
                   </p>
                 </div>
                 {canManage && (
@@ -403,8 +412,8 @@ export default function WeeklyQuiz({ embedded = false }) {
                 </div>
               )}
 
-              {/* عرض كل من جاوب على هذا السؤال (الصح والغلط بالاسم والإجابة المختارة) */}
-              {qAnswers.length > 0 && (
+              {/* عرض كل من جاوب على هذا السؤال (للأدمن فقط) */}
+              {canManage && qAnswers.length > 0 && (
                 <div className="pt-2 border-t border-ink/5 dark:border-white/10">
                   <button
                     type="button"
