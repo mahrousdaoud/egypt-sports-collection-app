@@ -49,7 +49,7 @@ function resolveNotifLink(n) {
   if (n.type === "devotional") return "/devotionals";
   if (n.type === "leader_request" || n.type === "join_request") return "/admin?tab=access";
   if (n.type === "join_approved") return "/?tab=home";
-  if (n.type === "birthday") return "/?tab=home";
+  if (n.type === "birthday") return "/birthdays";
   if (n.type === "occasion") return "/?tab=home";
   if (n.type === "spiritual_report") return "/admin?tab=spiritual";
   if (n.type === "spiritual_reminder") return "/?tab=home";
@@ -318,6 +318,7 @@ export default function TopBar({ title }) {
           <Link to="/warehouse" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("المخزن", "Warehouse")}</Link>
           <Link to="/reports" className="text-xs font-body text-teal-100/85 hover:text-white hidden lg:inline">{t("التقارير", "Reports")}</Link>
           <Link to="/devotionals" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("التأمل", "Reflections")}</Link>
+          <Link to="/birthdays" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("أعياد الميلاد", "Birthdays")}</Link>
           <Link to="/regulations" className="text-xs font-body text-teal-100/85 hover:text-white hidden sm:inline">{t("اللائحة", "Rules")}</Link>
 
           <button onClick={() => setOpenSearch(true)} aria-label={t("بحث شامل", "Search")} title={t("بحث شامل", "Search")} className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-sm leading-none transition">

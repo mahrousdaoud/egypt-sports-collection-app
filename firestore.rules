@@ -82,6 +82,11 @@ service cloud.firestore {
         (myProfile().get('devotionalAdmin', false) == true || isSuperAdmin());
     }
 
+    function isBirthdayAdmin() {
+      return signedIn() && isNotBlocked() && profileExists() &&
+        (myProfile().get('birthdayAdmin', false) == true || isSuperAdmin());
+    }
+
     match /students/{studentId} {
       allow read: if signedIn() && isNotBlocked() &&
         (request.auth.uid == studentId ||
@@ -133,6 +138,7 @@ service cloud.firestore {
           request.resource.data.get('warehouseAdmin', false) == resource.data.get('warehouseAdmin', false) &&
           request.resource.data.get('reportsAdmin', false) == resource.data.get('reportsAdmin', false) &&
           request.resource.data.get('devotionalAdmin', false) == resource.data.get('devotionalAdmin', false) &&
+          request.resource.data.get('birthdayAdmin', false) == resource.data.get('birthdayAdmin', false) &&
           request.resource.data.get('adminTeamIds', []) == resource.data.get('adminTeamIds', []) &&
           request.resource.data.get('adminSchoolIds', []) == resource.data.get('adminSchoolIds', []) &&
           request.resource.data.get('pledgeOfficerTeamIds', []) == resource.data.get('pledgeOfficerTeamIds', []) &&
@@ -168,6 +174,26 @@ service cloud.firestore {
       allow create: if isNotBlocked() && request.resource.data.get('fromUserId', '') == request.auth.uid;
       allow delete: if isNotBlocked() &&
         (resource.data.get('toUserId', '') == request.auth.uid || resource.data.get('fromUserId', '') == request.auth.uid || isSuperAdmin());
+    }
+
+    match /birthdayPosts/{postId} {
+      allow read: if isNotBlocked();
+      allow create, delete: if isBirthdayAdmin();
+      allow update: if isBirthdayAdmin() ||
+        (isNotBlocked() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames','commentsCount']));
+
+      match /comments/{commentId} {
+        allow read: if isNotBlocked();
+        allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
+        allow update: if isNotBlocked() &&
+          (
+            request.auth.uid == resource.data.get('authorId', '') ||
+            isBirthdayAdmin() ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions','reactionNames'])
+          );
+        allow delete: if isNotBlocked() &&
+          (request.auth.uid == resource.data.get('authorId', '') || isBirthdayAdmin());
+      }
     }
 
     match /leaderProfiles/{leaderId} {

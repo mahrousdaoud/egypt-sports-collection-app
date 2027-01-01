@@ -336,6 +336,15 @@ export default function AdminSettings() {
                   >
                     {s.devotionalAdmin ? t("📖 أدمن التأمل ✓", "📖 Reflection Writer ✓") : t("+ أدمن التأمل", "+ Reflection Writer")}
                   </button>
+                  <button
+                    disabled={busy === `birthdayAdmin_${s.id}`}
+                    onClick={() => toggleBooleanRole(s, "birthdayAdmin")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-body font-bold border ${
+                      s.birthdayAdmin ? "bg-gold-500 text-teal-950 border-gold-600" : "bg-white dark:bg-[#1E1417] border-ink/15 dark:border-white/15"
+                    }`}
+                  >
+                    {s.birthdayAdmin ? t("🎂 أدمن أعياد الميلاد ✓", "🎂 Birthday Admin ✓") : t("+ أدمن أعياد الميلاد", "+ Birthday Admin")}
+                  </button>
                 </div>
 
                 {/* أدمن المدرسة */}

@@ -2,10 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import { getCachedPublicMembers, subscribePublicMembers } from "../lib/publicMembersStore";
 import { useSettings } from "../context/AppSettingsContext";
 
+const EXTRA_PICKER_EMOJIS = [
+  "🎂", "🎉", "🥳", "🎈", "🎁", "🎊", "🍰", "🧁",
+  "❤️", "🧡", "💛", "💚", "💙", "💜", "🤍", "💖",
+  "🥰", "😍", "🤗", "🥹", "😂", "🤩", "😎", "🫶",
+  "👏", "🙌", "🤲", "🙏", "✨", "🌟", "⭐", "💫",
+  "🔥", "🌹", "💐", "🌺", "👑", "🏆", "💪", "🤝",
+  "🎵", "🎶", "📸", "🥂", "😇", "💯",
+];
+
 /**
  * شريط التفاعلات (Reactions) القابل لإعادة الاستخدام:
  * - يعرض الإيموجي وعدد المتفاعلين.
- * - يجلب الاسم والصورة والفريق الحقيقي لكل شخص (حتى للرياكتات القديمة!) من reactionNames ثم publicMembers.
+ * - يدعم `allowCustom` لإضافة أي إيموجي غير محدود (من مكتبة ضخمة أو كتابة أي إيموجي من الكيبورد!).
+ * - يجلب الاسم والصورة والفريق الحقيقي لكل شخص من reactionNames ثم publicMembers.
  * - آمن 100%: لا يكشف أي بيانات خاصة (الاسم والصورة والفريق فقط).
  */
 export default function ReactionBar({
@@ -15,17 +25,36 @@ export default function ReactionBar({
   currentUserId,
   onToggle,
   compact = false,
+  allowCustom = false,
 }) {
   const { t } = useSettings();
   const [modalOpen, setModalOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [customEmoji, setCustomEmoji] = useState("");
   const [activeEmoji, setActiveEmoji] = useState("all");
   const [publicMembers, setPublicMembers] = useState(() => getCachedPublicMembers());
 
   useEffect(() => subscribePublicMembers(setPublicMembers), []);
 
+  // كل الإيموجيات الظاهرة = الافتراضية + أي إيموجي مخصص تفاعل به أي شخص فعلياً
+  const allEmojis = useMemo(() => {
+    const list = [...emojis];
+    const seen = new Set(list);
+    if (reactions && typeof reactions === "object") {
+      Object.keys(reactions).forEach((em) => {
+        const arr = reactions[em];
+        if (!seen.has(em) && Array.isArray(arr) && arr.length > 0) {
+          seen.add(em);
+          list.push(em);
+        }
+      });
+    }
+    return list;
+  }, [emojis, reactions]);
+
   const entries = useMemo(() => {
     const list = [];
-    emojis.forEach((em) => {
+    allEmojis.forEach((em) => {
       const uids = Array.isArray(reactions?.[em]) ? reactions[em] : [];
       uids.forEach((uid) => {
         const directMeta = reactionNames?.[uid];
@@ -37,16 +66,27 @@ export default function ReactionBar({
       });
     });
     return list;
-  }, [reactions, reactionNames, publicMembers, emojis, t]);
+  }, [reactions, reactionNames, publicMembers, allEmojis, t]);
 
   const totalCount = entries.length;
   const uniqueUsersCount = new Set(entries.map((e) => e.uid)).size;
   const filteredEntries = activeEmoji === "all" ? entries : entries.filter((e) => e.emoji === activeEmoji);
 
+  const pickCustomEmoji = (em) => {
+    const cleaned = String(em || "").trim();
+    if (!cleaned) return;
+    // نأخذ أول إيموجي/رمز فقط حتى لو المستخدم كتب أكتر من واحد، مع دعم الإيموجيات المركبة
+    const token = cleaned.split(/\s+/)[0].slice(0, 16);
+    if (!token) return;
+    onToggle(token);
+    setCustomEmoji("");
+    setPickerOpen(false);
+  };
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {emojis.map((em) => {
+      <div className="flex flex-wrap items-center gap-1.5 relative">
+        {allEmojis.map((em) => {
           const arr = Array.isArray(reactions?.[em]) ? reactions[em] : [];
           const active = currentUserId ? arr.includes(currentUserId) : false;
           return (
@@ -65,6 +105,17 @@ export default function ReactionBar({
           );
         })}
 
+        {allowCustom && (
+          <button
+            type="button"
+            onClick={() => setPickerOpen((o) => !o)}
+            title={t("إضافة أي رياكت تاني", "Add any reaction")}
+            className={`${compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"} rounded-full font-bold border border-dashed border-gold-500/70 bg-gold-500/10 text-teal-950 dark:text-gold-400 hover:bg-gold-500/25 transition`}
+          >
+            ➕
+          </button>
+        )}
+
         {totalCount > 0 && (
           <button
             type="button"
@@ -73,6 +124,58 @@ export default function ReactionBar({
           >
             👥 {t(`${uniqueUsersCount} متفاعل`, `${uniqueUsersCount} reacted`)}
           </button>
+        )}
+
+        {allowCustom && pickerOpen && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setPickerOpen(false)}>
+            <div className="card max-w-sm w-full p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-ink/10 dark:border-white/10 pb-2">
+                <h4 className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+                  {t("اختار أو اكتب أي رياكت 🎉", "Pick or type any reaction")}
+                </h4>
+                <button type="button" onClick={() => setPickerOpen(false)} className="text-sm opacity-70 hover:opacity-100">✕</button>
+              </div>
+
+              <div className="grid grid-cols-8 gap-1.5 max-h-48 overflow-y-auto">
+                {EXTRA_PICKER_EMOJIS.map((em) => {
+                  const active = currentUserId ? (Array.isArray(reactions?.[em]) && reactions[em].includes(currentUserId)) : false;
+                  return (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => pickCustomEmoji(em)}
+                      className={`text-xl p-1.5 rounded-xl hover:bg-gold-500/20 transition ${active ? "bg-gold-500/30 ring-1 ring-gold-500" : ""}`}
+                    >
+                      {em}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2 pt-2 border-t border-ink/10 dark:border-white/10">
+                <input
+                  value={customEmoji}
+                  onChange={(e) => setCustomEmoji(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      pickCustomEmoji(customEmoji);
+                    }
+                  }}
+                  placeholder={t("أو اكتب أي إيموجي من كيبوردك...", "Or type any emoji...")}
+                  className="field-input text-sm py-1.5 flex-1"
+                />
+                <button
+                  type="button"
+                  onClick={() => pickCustomEmoji(customEmoji)}
+                  disabled={!customEmoji.trim()}
+                  className="bg-teal-900 text-sand-50 px-3.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-40"
+                >
+                  {t("إرسال", "Add")}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
@@ -86,7 +189,7 @@ export default function ReactionBar({
               <button type="button" onClick={() => setModalOpen(false)} className="text-sm opacity-70 hover:opacity-100">✕</button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
               <button
                 type="button"
                 onClick={() => setActiveEmoji("all")}
@@ -96,7 +199,7 @@ export default function ReactionBar({
               >
                 {t("الكل", "All")} ({totalCount})
               </button>
-              {emojis.map((em) => {
+              {allEmojis.map((em) => {
                 const count = (Array.isArray(reactions?.[em]) ? reactions[em] : []).length;
                 if (count === 0) return null;
                 return (

@@ -147,6 +147,7 @@ export function AuthProvider({ children }) {
       warehouseAdmin: false,
       reportsAdmin: false,
       devotionalAdmin: false,
+      birthdayAdmin: false,
       requestedAdminTeamId: isLeaderRequest ? (reqTeam?.id || effectiveTeamId) : null,
       requestedAdminTeamName: isLeaderRequest ? (reqTeam?.name || team?.name || "") : "",
       leaderApprovalStatus: isLeaderRequest ? "pending" : "none",
@@ -196,17 +197,21 @@ export function AuthProvider({ children }) {
 
   const isSuperAdmin = !!user && !profile?.blocked && (isAdminEmail(user.email) || !!profile?.isAdmin);
 
-  // مزامنة تلقائية مرة واحدة للأدمن العام لملء أسماء وصور كل الأعضاء القدامى في publicMembers
-  // حتى تظهر أسماء وصور كل من تفاعل قديماً فوراً!
+  // مزامنة تلقائية مرة واحدة للأدمن العام لملء أسماء وصور كل الأعضاء القدامى في publicMembers و publicBirthdays
+  // حتى تظهر أسماء وصور كل المتفاعلين وأعياد ميلاد كل المسجلين في التطبيق فوراً!
   useEffect(() => {
     if (!isSuperAdmin) return;
-    const key = "rabita_public_members_synced_v1";
+    const key = "rabita_public_members_and_bdays_synced_v2";
     if (localStorage.getItem(key)) return;
     getDocs(collection(db, "students"))
       .then((snap) => {
-        const jobs = snap.docs
-          .filter((d) => !d.data().blocked && d.data().name)
-          .map((d) => syncPublicMember(d.id, d.data()));
+        const jobs = [];
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          if (data.blocked || !data.name) return;
+          jobs.push(syncPublicMember(d.id, data));
+          if (data.birthDate) jobs.push(syncPublicBirthday(d.id, data));
+        });
         return Promise.all(jobs);
       })
       .then(() => localStorage.setItem(key, "1"))
@@ -228,7 +233,8 @@ export function AuthProvider({ children }) {
   );
   const isReportsAdmin = !profile?.blocked && (isSuperAdmin || !!profile?.reportsAdmin);
   const isDevotionalAdmin = !profile?.blocked && (isSuperAdmin || !!profile?.devotionalAdmin);
-  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer || isExcuseOfficer || !!profile?.warehouseAdmin || !!profile?.reportsAdmin || !!profile?.devotionalAdmin;
+  const isBirthdayAdmin = !profile?.blocked && (isSuperAdmin || !!profile?.birthdayAdmin);
+  const isAnyAdmin = isSuperAdmin || isTeamAdmin || isSchoolAdmin || isPledgeOfficer || isExcuseOfficer || !!profile?.warehouseAdmin || !!profile?.reportsAdmin || !!profile?.devotionalAdmin || !!profile?.birthdayAdmin;
   const isPendingLeader = !isTeamAdmin && !isSuperAdmin && profile?.leaderApprovalStatus === "pending";
   const isBlocked = !!profile?.blocked && !isAdminEmail(user?.email);
   // الحسابات القديمة التي لا تحتوي على approvalStatus تُعتبر مقبولة تلقائياً حتى لا يُغلق التطبيق في وجه الأعضاء الحاليين
@@ -242,7 +248,7 @@ export function AuthProvider({ children }) {
     user, profile, loading,
     teams, mergedTeams, schools, mergedSchools,
     isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer, isExcuseOfficer,
-    isWarehouseMember, isReportsAdmin, isDevotionalAdmin,
+    isWarehouseMember, isReportsAdmin, isDevotionalAdmin, isBirthdayAdmin,
     isAnyAdmin, isPendingLeader, isBlocked,
     approvalStatus, isPendingApproval, isRejectedApproval,
     adminTeamIds, adminSchoolIds, pledgeOfficerTeamIds, excuseOfficerTeamIds,

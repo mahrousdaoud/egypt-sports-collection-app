@@ -9,6 +9,7 @@ import Leaders from "./Leaders";
 import Warehouse from "./Warehouse";
 import Reports from "./Reports";
 import Devotionals from "./Devotionals";
+import Birthdays from "./Birthdays";
 import PrayerWall from "./PrayerWall";
 import Tournaments from "./Tournaments";
 import DrillsLibrary from "./DrillsLibrary";
@@ -88,6 +89,7 @@ export default function StudentDashboard() {
   const TABS = [
     ["home", t("الرئيسية", "Home"), "🏠"],
     ["devotionals", t("التأمل", "Reflections"), "📖"],
+    ["birthdays", t("أعياد الميلاد", "Birthdays"), "🎂"],
     ["prayers", t("الصلاة", "Prayers"), "🙏"],
     ["tournaments", t("البطولات", "Leagues"), "🏆"],
     ["drills", t("الألعاب", "Drills"), "⚽"],
@@ -451,6 +453,7 @@ export default function StudentDashboard() {
                 ["memories", "📸", t("الذكريات", "Photos")],
                 ["quiz", "🧠", t("السؤال اليومي", "Daily Q")],
                 ["devotionals", "📖", t("التأمل", "Reflect")],
+                ["birthdays", "🎂", t("أعياد الميلاد", "Birthdays")],
                 ["attendance", "📊", t("حضوري", "Points")],
                 ["reports", "📑", t("التقارير", "Reports")],
                 ["leaders", "⭐", t("القادة", "Leaders")],
@@ -743,6 +746,9 @@ export default function StudentDashboard() {
 
         {/* ====== TAB: DEVOTIONALS ====== */}
         {activeTab === "devotionals" && <Devotionals embedded />}
+
+        {/* ====== TAB: BIRTHDAYS ====== */}
+        {activeTab === "birthdays" && <Birthdays embedded />}
 
         {/* ====== TAB: PRAYER WALL ====== */}
         {activeTab === "prayers" && <PrayerWall embedded />}
