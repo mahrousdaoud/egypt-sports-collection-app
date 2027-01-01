@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import { collection, doc, onSnapshot, orderBy, query, updateDoc, where } from "firebase/firestore";
 import { db } from "../../lib/firebase";
-import { deleteMemberCompletely } from "../../lib/memberCleanup";
+import { deleteMemberCompletely, syncUserPublicLists } from "../../lib/memberCleanup";
 import { sendAppNotification } from "../../lib/notifications";
 import { useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/AppSettingsContext";
@@ -9,6 +9,7 @@ import StudentDetailModal from "./StudentDetailModal";
 import {
   COMMITTEES,
   POINTS_PER_ATTENDANCE,
+  calculateAge,
   formatBirthDateArabic,
   getCommitteeLabel,
   getTelLink,
@@ -27,6 +28,29 @@ export default function AdminStudents() {
   const [statusFilter, setStatusFilter] = useState("");
   const [selected, setSelected] = useState(null);
   const [sendingReminders, setSendingReminders] = useState(false);
+  const [bdDrafts, setBdDrafts] = useState({});
+  const [savingBdId, setSavingBdId] = useState("");
+
+  const saveQuickBirthday = async (s) => {
+    const val = bdDrafts[s.id];
+    if (!val) return;
+    setSavingBdId(s.id);
+    try {
+      const autoAge = calculateAge(val);
+      const patch = { birthDate: val, ...(autoAge !== null ? { age: autoAge } : {}) };
+      await updateDoc(doc(db, "students", s.id), patch);
+      await syncUserPublicLists(s.id, { ...s, ...patch });
+      setBdDrafts((prev) => {
+        const next = { ...prev };
+        delete next[s.id];
+        return next;
+      });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingBdId("");
+    }
+  };
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -267,6 +291,24 @@ export default function AdminStudents() {
                           {s.memberStatus === "old_member" ? t("🏅 قديم", "🏅 Existing") : t("🌱 جديد", "🌱 New")}
                           {s.birthDate ? ` · 🎂 ${formatBirthDateArabic(s.birthDate, lang)}` : ""}
                         </p>
+                        {isSuperAdmin && !s.birthDate && !s.blocked && (
+                          <div className="flex items-center gap-1 mt-1" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="date"
+                              value={bdDrafts[s.id] || ""}
+                              onChange={(e) => setBdDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))}
+                              className="field-input py-0.5 px-1.5 text-[11px] w-auto"
+                            />
+                            <button
+                              type="button"
+                              disabled={!bdDrafts[s.id] || savingBdId === s.id}
+                              onClick={() => saveQuickBirthday(s)}
+                              className="bg-gold-500 text-teal-950 px-2 py-1 rounded-lg text-[10px] font-bold disabled:opacity-40"
+                            >
+                              {savingBdId === s.id ? "..." : t("حفظ", "Save")}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </td>
