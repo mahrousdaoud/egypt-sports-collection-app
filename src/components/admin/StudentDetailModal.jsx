@@ -43,6 +43,10 @@ export default function StudentDetailModal({ student, onClose }) {
   const [showCert, setShowCert] = useState(false);
 
   useEffect(() => {
+    setBirthDateInput(student?.birthDate || "");
+  }, [student?.id, student?.birthDate]);
+
+  useEffect(() => {
     if (!student?.id) return;
     const u1 = onSnapshot(query(collection(db, "attendanceRecords"), where("studentId", "==", student.id)), (s) =>
       setAttendance(s.docs.map((d) => ({ id: d.id, ...d.data() })))
@@ -159,6 +163,20 @@ export default function StudentDetailModal({ student, onClose }) {
       await updateDoc(doc(db, "students", student.id), patch);
       await syncUserPublicLists(student.id, { ...student, ...patch, blocked });
       alert(t("تم حفظ تاريخ الميلاد ومزامنته في أعياد الميلاد ✓", "Birthday saved & synced ✓"));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingBd(false);
+    }
+  };
+
+  const clearBirthDate = async () => {
+    if (!confirm(t(`مسح تاريخ ميلاد "${student.name}"؟`, `Clear birthday?`))) return;
+    setSavingBd(true);
+    try {
+      await updateDoc(doc(db, "students", student.id), { birthDate: "" });
+      await syncUserPublicLists(student.id, { ...student, birthDate: "", blocked });
+      setBirthDateInput("");
     } catch (err) {
       alert(err.message);
     } finally {
@@ -312,6 +330,17 @@ export default function StudentDetailModal({ student, onClose }) {
                 >
                   {savingBd ? "..." : t("حفظ", "Save")}
                 </button>
+                {birthDateInput && (
+                  <button
+                    type="button"
+                    disabled={savingBd}
+                    onClick={clearBirthDate}
+                    className="bg-bad/15 text-bad px-2 py-1.5 rounded-lg font-bold"
+                    title={t("مسح التاريخ", "Clear")}
+                  >
+                    🗑️
+                  </button>
+                )}
               </div>
             </div>
             <div className="flex justify-between items-center gap-3 text-xs font-body">

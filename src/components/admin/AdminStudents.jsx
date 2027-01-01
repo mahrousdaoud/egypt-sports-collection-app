@@ -30,9 +30,10 @@ export default function AdminStudents() {
   const [sendingReminders, setSendingReminders] = useState(false);
   const [bdDrafts, setBdDrafts] = useState({});
   const [savingBdId, setSavingBdId] = useState("");
+  const [editingBdId, setEditingBdId] = useState("");
 
   const saveQuickBirthday = async (s) => {
-    const val = bdDrafts[s.id];
+    const val = bdDrafts[s.id] ?? s.birthDate ?? "";
     if (!val) return;
     setSavingBdId(s.id);
     try {
@@ -45,6 +46,22 @@ export default function AdminStudents() {
         delete next[s.id];
         return next;
       });
+      setEditingBdId("");
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingBdId("");
+    }
+  };
+
+  const clearQuickBirthday = async (s) => {
+    if (!confirm(t(`مسح تاريخ ميلاد "${s.name}"؟`, `Clear "${s.name}"'s birthday?`))) return;
+    setSavingBdId(s.id);
+    try {
+      const patch = { birthDate: "" };
+      await updateDoc(doc(db, "students", s.id), patch);
+      await syncUserPublicLists(s.id, { ...s, ...patch });
+      setEditingBdId("");
     } catch (err) {
       alert(err.message);
     } finally {
@@ -287,26 +304,62 @@ export default function AdminStudents() {
                         <p className="font-bold text-teal-950 dark:text-sand-50">
                           {s.name} {s.blocked && <span className="text-[10px] bg-bad text-white px-1.5 rounded">{t("بلوك", "Blocked")}</span>}
                         </p>
-                        <p className="text-[11px] text-ink/50 dark:text-sand-100/50">
-                          {s.memberStatus === "old_member" ? t("🏅 قديم", "🏅 Existing") : t("🌱 جديد", "🌱 New")}
-                          {s.birthDate ? ` · 🎂 ${formatBirthDateArabic(s.birthDate, lang)}` : ""}
+                        <p className="text-[11px] text-ink/50 dark:text-sand-100/50 flex items-center gap-1 flex-wrap">
+                          <span>
+                            {s.memberStatus === "old_member" ? t("🏅 قديم", "🏅 Existing") : t("🌱 جديد", "🌱 New")}
+                            {s.birthDate ? ` · 🎂 ${formatBirthDateArabic(s.birthDate, lang)}` : ""}
+                          </span>
+                          {isSuperAdmin && s.birthDate && !s.blocked && editingBdId !== s.id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBdDrafts((prev) => ({ ...prev, [s.id]: s.birthDate }));
+                                setEditingBdId(s.id);
+                              }}
+                              title={t("تعديل تاريخ الميلاد", "Edit birthday")}
+                              className="text-teal-900 dark:text-gold-400 font-bold hover:underline px-1"
+                            >
+                              ✏️ {t("تعديل", "Edit")}
+                            </button>
+                          )}
                         </p>
-                        {isSuperAdmin && !s.birthDate && !s.blocked && (
+                        {isSuperAdmin && !s.blocked && (!s.birthDate || editingBdId === s.id) && (
                           <div className="flex items-center gap-1 mt-1" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="date"
-                              value={bdDrafts[s.id] || ""}
+                              value={bdDrafts[s.id] ?? s.birthDate ?? ""}
                               onChange={(e) => setBdDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))}
                               className="field-input py-0.5 px-1.5 text-[11px] w-auto"
                             />
                             <button
                               type="button"
-                              disabled={!bdDrafts[s.id] || savingBdId === s.id}
+                              disabled={!(bdDrafts[s.id] ?? s.birthDate) || savingBdId === s.id}
                               onClick={() => saveQuickBirthday(s)}
                               className="bg-gold-500 text-teal-950 px-2 py-1 rounded-lg text-[10px] font-bold disabled:opacity-40"
                             >
                               {savingBdId === s.id ? "..." : t("حفظ", "Save")}
                             </button>
+                            {editingBdId === s.id && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={savingBdId === s.id}
+                                  onClick={() => clearQuickBirthday(s)}
+                                  className="bg-bad/15 text-bad px-1.5 py-1 rounded-lg text-[10px] font-bold"
+                                  title={t("مسح التاريخ", "Clear")}
+                                >
+                                  🗑️
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingBdId("")}
+                                  className="text-[10px] opacity-60 hover:opacity-100 px-1 font-bold"
+                                >
+                                  ✕
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
