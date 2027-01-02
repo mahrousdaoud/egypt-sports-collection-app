@@ -114,6 +114,7 @@ export default function Warehouse({ embedded = false }) {
     returnedToName: "",
     missingDetails: "",
     restoreStock: true,
+    returnedQtys: {}, // { [itemId]: number } — الكمية اللي رجعت سليمة فعلياً لكل أداة
   });
 
   // الاشتراك في البيانات فقط للمسؤولين المصرّح لهم بالمخزن
@@ -448,53 +449,114 @@ export default function Warehouse({ embedded = false }) {
   };
 
   const openReturnModal = (c) => {
+    const initialQtys = {};
+    (c.items || []).forEach((ci) => {
+      if (!ci.itemId) return;
+      const saved = c.returnedItems?.find((ri) => ri.itemId === ci.itemId);
+      initialQtys[ci.itemId] = saved ? Number(saved.returnedQty) : Number(ci.qty || 0);
+    });
     setReturnTarget(c);
     setReturnForm({
       returnedAt: c.returnedAt || toLocalDateTimeInput(),
       returnStatus: c.returnStatus || "complete",
       returnedToName: c.returnedToName || profile?.name || "",
       missingDetails: c.missingDetails || "",
-      restoreStock: !!c.deductedFromStock && !c.stockRestored,
+      restoreStock: true,
+      returnedQtys: initialQtys,
     });
   };
 
   const saveReturn = async (e) => {
     e.preventDefault();
     if (!returnTarget) return;
-    if ((returnForm.returnStatus === "missing" || returnForm.returnStatus === "damaged") && !returnForm.missingDetails.trim()) {
-      alert(t("اكتب تفاصيل الحاجة المفقودة أو التالفة.", "Please describe what is missing or damaged."));
+
+    const returnedItems = (returnTarget.items || []).map((ci) => {
+      const taken = Number(ci.qty || 0);
+      const rawRet = returnForm.returnStatus === "complete"
+        ? taken
+        : Math.max(0, Math.min(taken, Number(returnForm.returnedQtys?.[ci.itemId] ?? taken)));
+      return {
+        itemId: ci.itemId,
+        name: ci.name,
+        takenQty: taken,
+        returnedQty: rawRet,
+        missingQty: Math.max(0, taken - rawRet),
+      };
+    });
+
+    const totalMissing = returnedItems.reduce((sum, ri) => sum + ri.missingQty, 0);
+    const autoMissingSummary = returnedItems
+      .filter((ri) => ri.missingQty > 0)
+      .map((ri) => `${ri.name}: ناقص ${ri.missingQty} من ${ri.takenQty}`)
+      .join("، ");
+    const finalNotes = returnForm.missingDetails.trim() || autoMissingSummary;
+
+    if ((returnForm.returnStatus === "missing" || returnForm.returnStatus === "damaged") && totalMissing === 0 && !finalNotes) {
+      alert(t("حدد الكمية اللي رجعت/المفقودة أو اكتب تفاصيل المفقودات أو التلف.", "Enter missing quantities or describe what is missing/damaged."));
       return;
     }
+
     setSavingReturn(true);
     try {
-      const shouldRestore = returnForm.restoreStock && returnTarget.deductedFromStock && !returnTarget.stockRestored;
+      const prevDeltas = returnTarget.appliedInventoryDelta || {};
+      const nextDeltas = {};
+      const invUpdates = [];
+
+      if (returnForm.restoreStock && returnedItems.length > 0) {
+        returnedItems.forEach((ri) => {
+          const inv = items.find((x) => x.id === ri.itemId);
+          if (!inv) return;
+
+          // نحسب التأثير السابق (حتى لو كان سجل قديم من قبل التحديث ده)
+          let prev = prevDeltas[ri.itemId];
+          if (!prev && returnTarget.stockRestored && returnTarget.deductedFromStock) {
+            prev = { availDelta: ri.takenQty, totalDelta: 0 };
+          }
+          if (!prev) prev = { availDelta: 0, totalDelta: 0 };
+
+          // نحسب التأثير الجديد بدقة:
+          // - لو اتخصم وقت الخروج: المتوفر يزيد باللي رجع سليم فقط، والإجمالي ينقص بالمفقود
+          // - لو ما اتخصمش وقت الخروج: المتوفر والإجمالي الاتنين ينقصوا بالمفقود
+          const newDelta = returnTarget.deductedFromStock
+            ? { availDelta: ri.returnedQty, totalDelta: -ri.missingQty }
+            : { availDelta: -ri.missingQty, totalDelta: -ri.missingQty };
+
+          const diffTotal = newDelta.totalDelta - Number(prev.totalDelta || 0);
+          const diffAvail = newDelta.availDelta - Number(prev.availDelta || 0);
+
+          const curTotal = Number(inv.quantity || 0);
+          const curAvail = Number(inv.availableQty ?? curTotal);
+          const nextTotal = Math.max(0, curTotal + diffTotal);
+          const nextAvail = Math.max(0, Math.min(nextTotal, curAvail + diffAvail));
+
+          nextDeltas[ri.itemId] = newDelta;
+
+          if (diffTotal !== 0 || diffAvail !== 0 || nextTotal !== curTotal || nextAvail !== curAvail) {
+            invUpdates.push(
+              updateDoc(doc(db, "inventory", inv.id), {
+                quantity: nextTotal,
+                availableQty: nextAvail,
+                updatedBy: profile?.name || "",
+                updatedAt: serverTimestamp(),
+              }).catch(() => {})
+            );
+          }
+        });
+      }
+
       await updateDoc(doc(db, "warehouseCheckouts", returnTarget.id), {
         status: "returned",
         returnedAt: returnForm.returnedAt,
         returnStatus: returnForm.returnStatus,
         returnedToName: returnForm.returnedToName.trim() || profile?.name || "",
-        missingDetails: returnForm.missingDetails.trim(),
-        stockRestored: returnTarget.stockRestored || shouldRestore,
+        missingDetails: finalNotes,
+        returnedItems,
+        appliedInventoryDelta: returnForm.restoreStock ? nextDeltas : prevDeltas,
+        stockRestored: returnForm.restoreStock ? true : !!returnTarget.stockRestored,
         updatedAt: serverTimestamp(),
       });
 
-      // إعادة الكميات للمخزن تلقائياً عند الإرجاع (مرة واحدة فقط منعاً للتكرار)
-      if (shouldRestore && (returnTarget.items || []).length > 0) {
-        await Promise.all(
-          returnTarget.items.map((ci) => {
-            const inv = items.find((x) => x.id === ci.itemId);
-            if (!inv) return Promise.resolve();
-            const av = Number(inv.availableQty ?? inv.quantity ?? 0);
-            const tot = Number(inv.quantity || 0);
-            return updateDoc(doc(db, "inventory", inv.id), {
-              availableQty: Math.min(tot, av + ci.qty),
-              updatedBy: profile?.name || "",
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-          })
-        );
-      }
-
+      if (invUpdates.length > 0) await Promise.all(invUpdates);
       setReturnTarget(null);
     } catch (err) {
       alert(err.message);
@@ -838,14 +900,27 @@ export default function Warehouse({ embedded = false }) {
                     <div className="space-y-1.5">
                       <p className="text-[11px] font-bold opacity-65">{t("الأدوات التي تم استلامها:", "Items taken:")}</p>
                       <div className="flex flex-wrap gap-1.5">
-                        {(c.items || []).map((it, idx) => (
-                          <span
-                            key={`${c.id}_it_${idx}`}
-                            className="bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 px-2.5 py-1 rounded-full text-xs font-bold"
-                          >
-                            📦 {it.name} <span className="text-gold-600 dark:text-gold-400">× {it.qty}</span>
-                          </span>
-                        ))}
+                        {(c.items || []).map((it, idx) => {
+                          const ri = isReturned ? (c.returnedItems || []).find((x) => x.itemId === it.itemId) : null;
+                          const miss = ri ? Number(ri.missingQty || 0) : 0;
+                          return (
+                            <span
+                              key={`${c.id}_it_${idx}`}
+                              className={`border px-2.5 py-1 rounded-full text-xs font-bold ${
+                                miss > 0
+                                  ? "bg-bad/10 border-bad/40 text-bad"
+                                  : "bg-white dark:bg-[#1E1417] border-ink/10 dark:border-white/10"
+                              }`}
+                            >
+                              📦 {it.name} <span className={miss > 0 ? "" : "text-gold-600 dark:text-gold-400"}>× {it.qty}</span>
+                              {miss > 0 && (
+                                <span className="mr-1.5 text-[10px]">
+                                  ({t(`رجع ${ri.returnedQty} · ناقص ${miss}`, `ret ${ri.returnedQty} · miss ${miss}`)})
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
                         {c.extraItemsNote && (
                           <span className="bg-sand-100 dark:bg-white/10 px-2.5 py-1 rounded-full text-xs">
                             ➕ {c.extraItemsNote}
@@ -1257,15 +1332,64 @@ export default function Warehouse({ embedded = false }) {
               />
             </div>
 
+            {/* تحديد كمية السليم والمفقود لكل أداة حتى تسمّع تلقائياً في المخزن */}
+            {(returnForm.returnStatus === "missing" || returnForm.returnStatus === "damaged") && (returnTarget.items || []).length > 0 && (
+              <div className="space-y-2">
+                <label className="field-label">
+                  {t("حدد اللي رجع سليم من كل أداة (الباقي هيتخصم كمفقود من المخزن تلقائياً):", "Enter healthy returned qty per item:")}
+                </label>
+                <div className="border border-bad/30 bg-bad/5 rounded-xl divide-y divide-bad/15 max-h-44 overflow-y-auto">
+                  {(returnTarget.items || []).map((ci) => {
+                    const taken = Number(ci.qty || 0);
+                    const retQty = Math.max(0, Math.min(taken, Number(returnForm.returnedQtys?.[ci.itemId] ?? taken)));
+                    const missQty = Math.max(0, taken - retQty);
+                    return (
+                      <div key={ci.itemId} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold truncate">{ci.name}</p>
+                          <p className="text-[10px] opacity-70">
+                            {t(`خرج: ${taken}`, `Out: ${taken}`)}
+                            {missQty > 0 ? (
+                              <span className="text-bad font-bold"> · {t(`مفقود/ناقص: ${missQty}`, `Missing: ${missQty}`)}</span>
+                            ) : (
+                              <span className="text-good font-bold"> · {t("رجع كامل", "All back")}</span>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] opacity-65">{t("رجع سليم:", "Back:")}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            max={taken}
+                            value={retQty}
+                            onChange={(e) =>
+                              setReturnForm((p) => ({
+                                ...p,
+                                returnedQtys: {
+                                  ...p.returnedQtys,
+                                  [ci.itemId]: Math.max(0, Math.min(taken, Number(e.target.value || 0))),
+                                },
+                              }))
+                            }
+                            className="field-input w-16 py-1 px-2 text-xs text-center font-bold"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="field-label">
                 {returnForm.returnStatus === "complete"
                   ? t("ملاحظات الإرجاع (اختياري)", "Return notes (optional)")
-                  : t("تفاصيل المفقودات أو التلف *", "Missing / Damaged details *")}
+                  : t("تفاصيل إضافية للمفقودات أو التلف (اختياري لو حددت الأعداد فوق)", "Extra missing/damaged notes")}
               </label>
               <textarea
                 rows={2}
-                required={returnForm.returnStatus !== "complete"}
                 value={returnForm.missingDetails}
                 onChange={(e) => setReturnForm((p) => ({ ...p, missingDetails: e.target.value }))}
                 placeholder={returnForm.returnStatus === "complete" ? t("كل الأدوات سليمة...", "All items intact...") : t("مثال: ناقص 2 قمع وكورة...", "e.g., 2 cones missing...")}
@@ -1273,7 +1397,7 @@ export default function Warehouse({ embedded = false }) {
               />
             </div>
 
-            {returnTarget.deductedFromStock && !returnTarget.stockRestored && (
+            {(returnTarget.items || []).length > 0 && (
               <label className="flex items-center gap-2 text-xs font-bold cursor-pointer bg-sand-50 dark:bg-white/5 p-2.5 rounded-xl">
                 <input
                   type="checkbox"
@@ -1281,7 +1405,7 @@ export default function Warehouse({ embedded = false }) {
                   onChange={(e) => setReturnForm((p) => ({ ...p, restoreStock: e.target.checked }))}
                   className="accent-teal-900 w-4 h-4"
                 />
-                {t("إرجاع الكميات للمتوفر في المخزن تلقائياً", "Restore quantities back to stock")}
+                {t("تحديث كمية المخزن تلقائياً (رجّع السليم للمتوفر واخصم المفقود من الإجمالي)", "Sync stock automatically (restore healthy, deduct missing from total)")}
               </label>
             )}
 
