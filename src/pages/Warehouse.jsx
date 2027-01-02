@@ -14,7 +14,20 @@ import { db } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
-import { INVENTORY_CATEGORIES, getInventoryStatus } from "../lib/constants";
+import { INVENTORY_CATEGORIES, KITCHEN_CATEGORIES, getInventoryStatus } from "../lib/constants";
+
+const KITCHEN_STARTER_ITEMS = [
+  { name: "كاتل مياه كهربائي", category: "kettle_appliances", quantity: 1, notes: "كاتل لتسخين المياه" },
+  { name: "ترمس شاي / قهوة", category: "kettle_appliances", quantity: 2, notes: "" },
+  { name: "شاي ونسكافيه", category: "drinks", quantity: 2, notes: "عبوات مشروبات ساخنة" },
+  { name: "مياه معدنية (كراتين)", category: "drinks", quantity: 3, notes: "" },
+  { name: "سكر", category: "supplies", quantity: 2, notes: "كيلو" },
+  { name: "كوبايات ورق / بلاستيك", category: "tableware", quantity: 100, notes: "" },
+  { name: "معالق", category: "tableware", quantity: 50, notes: "" },
+  { name: "أطباق تقديم", category: "tableware", quantity: 20, notes: "" },
+  { name: "صينية تقديم", category: "cookware", quantity: 2, notes: "" },
+  { name: "مناديل وفوط مطبخ", category: "cleaning", quantity: 5, notes: "" },
+];
 
 function toLocalDateTimeInput(date = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -56,7 +69,9 @@ export default function Warehouse({ embedded = false }) {
   const { profile, mergedTeams, isWarehouseMember, isSuperAdmin } = useAuth();
   const { t, lang } = useSettings();
 
-  const [subTab, setSubTab] = useState("items"); // "items" | "checkouts"
+  const [subTab, setSubTab] = useState("items"); // "items" | "kitchen" | "checkouts"
+  const [seedingKitchen, setSeedingKitchen] = useState(false);
+  const [checkoutSectionFilter, setCheckoutSectionFilter] = useState(""); // "" | "sports" | "kitchen" | "mixed"
   const [items, setItems] = useState([]);
   const [customCategories, setCustomCategories] = useState([]);
   const [checkouts, setCheckouts] = useState([]);
@@ -135,20 +150,38 @@ export default function Warehouse({ embedded = false }) {
     return () => { u1(); u2(); u3(); u4(); };
   }, [isWarehouseMember]);
 
-  // دمج التصنيفات الأساسية مع التصنيفات المخصصة اللي يضيفها الأدمن
-  const allCategories = useMemo(() => {
+  // دمج التصنيفات الأساسية مع التصنيفات المخصصة حسب القسم (الرياضي / المطبخ)
+  const activeSection = subTab === "kitchen" ? "kitchen" : "sports";
+  const baseCategoriesForActive = activeSection === "kitchen" ? KITCHEN_CATEGORIES : INVENTORY_CATEGORIES;
+
+  const allCategoriesEverywhere = useMemo(() => {
     const customMapped = customCategories.map((c) => ({
       id: `custom_${c.id}`,
       docId: c.id,
       ar: c.name,
       en: c.name,
+      section: c.section || "sports",
       isCustom: true,
     }));
-    return [...INVENTORY_CATEGORIES, ...customMapped];
+    return [...INVENTORY_CATEGORIES, ...KITCHEN_CATEGORIES, ...customMapped];
   }, [customCategories]);
 
+  const allCategories = useMemo(() => {
+    const customMapped = customCategories
+      .filter((c) => (c.section || "sports") === activeSection)
+      .map((c) => ({
+        id: `custom_${c.id}`,
+        docId: c.id,
+        ar: c.name,
+        en: c.name,
+        section: c.section || "sports",
+        isCustom: true,
+      }));
+    return [...baseCategoriesForActive, ...customMapped];
+  }, [customCategories, activeSection, baseCategoriesForActive]);
+
   const getCategoryLabel = (catId) => {
-    const found = allCategories.find((c) => c.id === catId || c.ar === catId);
+    const found = allCategoriesEverywhere.find((c) => c.id === catId || c.ar === catId);
     if (found) return lang === "ar" ? found.ar : found.en;
     return catId || "—";
   };
@@ -165,6 +198,7 @@ export default function Warehouse({ embedded = false }) {
     try {
       const ref = await addDoc(collection(db, "warehouseCategories"), {
         name: clean,
+        section: selectInForm ? (form.section || activeSection) : activeSection,
         createdBy: profile?.name || "",
         createdAt: serverTimestamp(),
       });
@@ -181,6 +215,32 @@ export default function Warehouse({ embedded = false }) {
     }
   };
 
+  const seedKitchenStarter = async () => {
+    setSeedingKitchen(true);
+    try {
+      await Promise.all(
+        KITCHEN_STARTER_ITEMS.map((k) =>
+          addDoc(collection(db, "inventory"), {
+            name: k.name,
+            category: k.category,
+            section: "kitchen",
+            quantity: k.quantity,
+            availableQty: k.quantity,
+            teamId: "all",
+            teamName: t("المطبخ العام", "Central Kitchen"),
+            notes: k.notes,
+            updatedBy: profile?.name || "",
+            updatedAt: serverTimestamp(),
+          })
+        )
+      );
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSeedingKitchen(false);
+    }
+  };
+
   const removeCustomCategory = async (cat) => {
     if (!cat?.docId) return;
     if (!confirm(t(`حذف التصنيف "${cat.ar}"؟`, `Delete category "${cat.ar}"?`))) return;
@@ -188,12 +248,16 @@ export default function Warehouse({ embedded = false }) {
     if (categoryFilter === cat.id) setCategoryFilter("");
   };
 
+  const sportsItems = useMemo(() => items.filter((it) => (it.section || "sports") === "sports"), [items]);
+  const kitchenItems = useMemo(() => items.filter((it) => it.section === "kitchen"), [items]);
+  const sectionItems = activeSection === "kitchen" ? kitchenItems : sportsItems;
+
   const stats = useMemo(() => {
     let totalUnits = 0;
     let availableUnits = 0;
     let outCount = 0;
     let lowCount = 0;
-    items.forEach((it) => {
+    sectionItems.forEach((it) => {
       const q = Number(it.quantity || 0);
       const a = Number(it.availableQty ?? q);
       totalUnits += q;
@@ -202,8 +266,8 @@ export default function Warehouse({ embedded = false }) {
       if (st.key === "out") outCount += 1;
       else if (st.key === "low") lowCount += 1;
     });
-    return { totalItems: items.length, totalUnits, availableUnits, outCount, lowCount };
-  }, [items]);
+    return { totalItems: sectionItems.length, totalUnits, availableUnits, outCount, lowCount };
+  }, [sectionItems]);
 
   const checkoutStats = useMemo(() => {
     let outNow = 0;
@@ -217,7 +281,7 @@ export default function Warehouse({ embedded = false }) {
     return { total: checkouts.length, outNow, complete, issues };
   }, [checkouts]);
 
-  const filtered = items.filter((it) => {
+  const filtered = sectionItems.filter((it) => {
     const st = getInventoryStatus(it.availableQty ?? it.quantity, it.quantity);
     const matchSearch = `${it.name} ${it.notes || ""} ${it.teamName || ""} ${getCategoryLabel(it.category)}`
       .toLowerCase()
@@ -232,6 +296,7 @@ export default function Warehouse({ embedded = false }) {
     const itemsText = (c.items || []).map((x) => x.name).join(" ");
     const hay = `${c.eventTitle || ""} ${c.teamName || ""} ${c.receivedByName || ""} ${c.deliveredByName || ""} ${c.returnedToName || ""} ${itemsText} ${c.extraItemsNote || ""} ${c.missingDetails || ""}`.toLowerCase();
     const matchQ = hay.includes(checkoutSearch.toLowerCase());
+    const matchSec = !checkoutSectionFilter || (c.section || "sports") === checkoutSectionFilter;
     const matchSt = !checkoutStatusFilter
       ? true
       : checkoutStatusFilter === "out"
@@ -239,14 +304,23 @@ export default function Warehouse({ embedded = false }) {
         : checkoutStatusFilter === "complete"
           ? c.status === "returned" && c.returnStatus === "complete"
           : c.status === "returned" && c.returnStatus !== "complete";
-    return matchQ && matchSt;
+    return matchQ && matchSec && matchSt;
   });
 
   // ====== إدارة الأدوات ======
-  const openNew = () => {
+  const openNew = (sectionOverride) => {
+    const sec = sectionOverride || activeSection;
     setEditing(null);
     setInlineCatName("");
-    setForm({ name: "", category: "balls", quantity: 1, availableQty: 1, teamId: "", notes: "" });
+    setForm({
+      name: "",
+      section: sec,
+      category: sec === "kitchen" ? "drinks" : "balls",
+      quantity: 1,
+      availableQty: 1,
+      teamId: "",
+      notes: "",
+    });
     setShowForm(true);
   };
 
@@ -255,7 +329,8 @@ export default function Warehouse({ embedded = false }) {
     setInlineCatName("");
     setForm({
       name: it.name || "",
-      category: it.category || "other",
+      section: it.section || "sports",
+      category: it.category || (it.section === "kitchen" ? "kitchen_other" : "other"),
       quantity: Number(it.quantity || 0),
       availableQty: Number(it.availableQty ?? it.quantity ?? 0),
       teamId: it.teamId || "",
@@ -267,14 +342,16 @@ export default function Warehouse({ embedded = false }) {
   const saveItem = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
+    const sec = form.section || activeSection;
     const team = mergedTeams.find((x) => x.id === form.teamId);
     const payload = {
       name: form.name.trim(),
+      section: sec,
       category: form.category,
       quantity: Math.max(0, Number(form.quantity || 0)),
       availableQty: Math.max(0, Math.min(Number(form.quantity || 0), Number(form.availableQty ?? 0))),
       teamId: form.teamId || "all",
-      teamName: team?.name || t("المخزن العام", "Central Warehouse"),
+      teamName: team?.name || (sec === "kitchen" ? t("المطبخ العام", "Central Kitchen") : t("المخزن العام", "Central Warehouse")),
       notes: form.notes.trim(),
       updatedBy: profile?.name || "",
       updatedAt: serverTimestamp(),
@@ -367,9 +444,14 @@ export default function Warehouse({ embedded = false }) {
         return {
           itemId,
           name: it?.name || "أداة",
+          section: it?.section || "sports",
           qty: Number(qty),
         };
       });
+
+    const hasSports = chosenItems.some((x) => x.section !== "kitchen");
+    const hasKitchen = chosenItems.some((x) => x.section === "kitchen");
+    const checkoutSection = hasSports && hasKitchen ? "mixed" : hasKitchen ? "kitchen" : "sports";
 
     if (!checkoutForm.eventTitle.trim()) {
       alert(t("اكتب أو اختار اسم الحدث / اللقاء.", "Please enter or pick an event name."));
@@ -396,6 +478,7 @@ export default function Warehouse({ embedded = false }) {
           receivedByName: checkoutForm.receivedByName.trim(),
           deliveredByName: checkoutForm.deliveredByName.trim(),
           checkoutAt: checkoutForm.checkoutAt,
+          section: checkoutSection,
           items: chosenItems,
           extraItemsNote: checkoutForm.extraItemsNote.trim(),
           checkoutNotes: checkoutForm.checkoutNotes.trim(),
@@ -410,6 +493,7 @@ export default function Warehouse({ embedded = false }) {
           receivedByName: checkoutForm.receivedByName.trim(),
           deliveredByName: checkoutForm.deliveredByName.trim() || profile?.name || "",
           checkoutAt: checkoutForm.checkoutAt,
+          section: checkoutSection,
           items: chosenItems,
           extraItemsNote: checkoutForm.extraItemsNote.trim(),
           checkoutNotes: checkoutForm.checkoutNotes.trim(),
@@ -622,13 +706,13 @@ export default function Warehouse({ embedded = false }) {
           >
             🏷️ {t("إدارة التصنيفات", "Categories")}
           </button>
-          {subTab === "items" ? (
-            <button onClick={openNew} className="bg-teal-900 hover:bg-teal-800 text-sand-50 px-4 py-2 rounded-xl font-body text-xs font-bold shadow">
-              + {t("إضافة أداة جديدة", "Add Item")}
-            </button>
-          ) : (
+          {subTab === "checkouts" ? (
             <button onClick={openNewCheckout} className="bg-gold-500 hover:bg-gold-600 text-teal-950 px-4 py-2 rounded-xl font-body text-xs font-bold shadow">
               + {t("تسجيل تسليم لحدث", "New Event Checkout")}
+            </button>
+          ) : (
+            <button onClick={() => openNew(activeSection)} className="bg-teal-900 hover:bg-teal-800 text-sand-50 px-4 py-2 rounded-xl font-body text-xs font-bold shadow">
+              + {subTab === "kitchen" ? t("إضافة للمطبخ", "Add Kitchen Item") : t("إضافة أداة جديدة", "Add Item")}
             </button>
           )}
         </div>
@@ -638,14 +722,25 @@ export default function Warehouse({ embedded = false }) {
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => setSubTab("items")}
+          onClick={() => { setSubTab("items"); setCategoryFilter(""); }}
           className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-body font-bold border transition ${
             subTab === "items"
               ? "bg-teal-900 text-sand-50 border-teal-900"
               : "bg-white dark:bg-[#1E1417] border-ink/10 dark:border-white/10"
           }`}
         >
-          📦 {t(`الأدوات والمخزون (${items.length})`, `Inventory (${items.length})`)}
+          📦 {t(`المخزن الرياضي (${sportsItems.length})`, `Sports (${sportsItems.length})`)}
+        </button>
+        <button
+          type="button"
+          onClick={() => { setSubTab("kitchen"); setCategoryFilter(""); }}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-body font-bold border transition ${
+            subTab === "kitchen"
+              ? "bg-teal-900 text-sand-50 border-teal-900"
+              : "bg-white dark:bg-[#1E1417] border-ink/10 dark:border-white/10"
+          }`}
+        >
+          🍳 {t(`قسم المطبخ (${kitchenItems.length})`, `Kitchen (${kitchenItems.length})`)}
         </button>
         <button
           type="button"
@@ -665,9 +760,29 @@ export default function Warehouse({ embedded = false }) {
         </button>
       </div>
 
-      {/* ==================== TAB 1: الأدوات والمخزون ==================== */}
-      {subTab === "items" && (
+      {/* ==================== TAB 1 & 2: المخزن الرياضي / قسم المطبخ ==================== */}
+      {(subTab === "items" || subTab === "kitchen") && (
         <>
+          {subTab === "kitchen" && kitchenItems.length === 0 && (
+            <div className="bg-gold-500/15 border border-gold-500/40 rounded-xl2 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-display font-bold text-sm text-teal-950 dark:text-gold-400">
+                  🍳 {t("جهّز قسم المطبخ في ضغطة واحدة!", "Set up Kitchen in one click!")}
+                </p>
+                <p className="font-body text-xs opacity-70 mt-0.5">
+                  {t("هيضيفلك كاتل مياه، ترمس، شاي ونسكافيه، مياه، سكر، كوبايات، معالق، أطباق، صينية، ومناديل — وتقدر تعدّل عليهم كلهم براحتك.", "Adds kettle, thermos, tea, coffee, water, sugar, cups, spoons, plates, tray & tissues — fully editable.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={seedingKitchen}
+                onClick={seedKitchenStarter}
+                className="bg-teal-900 text-sand-50 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap disabled:opacity-50"
+              >
+                {seedingKitchen ? "..." : `✨ ${t("إضافة مستلزمات مطبخ جاهزة", "Add Starter Kitchen Kit")}`}
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <WStat label={t("إجمالي الأصناف", "Total Items")} value={stats.totalItems} tone="neutral" />
             <WStat label={t("إجمالي الكمية", "Total Units")} value={stats.totalUnits} tone="neutral" />
@@ -783,6 +898,16 @@ export default function Warehouse({ embedded = false }) {
               className="field-input text-xs py-2 flex-1 min-w-[200px]"
             />
             <select
+              value={checkoutSectionFilter}
+              onChange={(e) => setCheckoutSectionFilter(e.target.value)}
+              className="field-input text-xs py-2 w-auto"
+            >
+              <option value="">{t("كل الأقسام (رياضي + مطبخ)", "All Sections")}</option>
+              <option value="sports">{t("📦 المخزن الرياضي", "📦 Sports")}</option>
+              <option value="kitchen">{t("🍳 قسم المطبخ", "🍳 Kitchen")}</option>
+              <option value="mixed">{t("📦🍳 مشترك (رياضي ومطبخ)", "📦🍳 Mixed")}</option>
+            </select>
+            <select
               value={checkoutStatusFilter}
               onChange={(e) => setCheckoutStatusFilter(e.target.value)}
               className="field-input text-xs py-2 w-auto"
@@ -817,6 +942,13 @@ export default function Warehouse({ embedded = false }) {
                           <h3 className="font-display font-extrabold text-base text-teal-950 dark:text-gold-400">
                             🎉 {c.eventTitle}
                           </h3>
+                          <span className="text-[11px] bg-sand-100 dark:bg-white/10 px-2 py-0.5 rounded-full font-bold">
+                            {c.section === "kitchen"
+                              ? t("🍳 مطبخ", "🍳 Kitchen")
+                              : c.section === "mixed"
+                                ? t("📦🍳 رياضي ومطبخ", "📦🍳 Mixed")
+                                : t("📦 رياضي", "📦 Sports")}
+                          </span>
                           {c.teamName && (
                             <span className="text-[11px] bg-teal-900/10 dark:bg-white/10 px-2 py-0.5 rounded-full font-bold">
                               {c.teamName}
@@ -993,7 +1125,7 @@ export default function Warehouse({ embedded = false }) {
             <div className="space-y-1.5">
               <p className="text-[11px] font-bold opacity-55">{t("التصنيفات الأساسية:", "Default categories:")}</p>
               <div className="flex flex-wrap gap-1.5">
-                {INVENTORY_CATEGORIES.map((c) => (
+                {baseCategoriesForActive.map((c) => (
                   <span key={c.id} className="bg-sand-100 dark:bg-white/10 px-2.5 py-1 rounded-full text-xs font-semibold">
                     {lang === "ar" ? c.ar : c.en}
                   </span>
@@ -1204,7 +1336,7 @@ export default function Warehouse({ embedded = false }) {
                             className="accent-teal-900 w-4 h-4 shrink-0"
                           />
                           <span className="truncate font-semibold">
-                            {it.name} <span className="opacity-55 font-normal">({t("متاح", "avail")}: {it.availableQty ?? it.quantity})</span>
+                            {it.section === "kitchen" ? "🍳 " : "📦 "}{it.name} <span className="opacity-55 font-normal">({t("متاح", "avail")}: {it.availableQty ?? it.quantity})</span>
                           </span>
                         </label>
                         {checked && (

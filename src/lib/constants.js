@@ -62,6 +62,16 @@ export const INVENTORY_CATEGORIES = [
   { id: "other", ar: "أدوات أخرى", en: "Other" },
 ];
 
+export const KITCHEN_CATEGORIES = [
+  { id: "drinks", ar: "مشروبات (شاي/نسكافيه/عصائر/مياه)", en: "Drinks" },
+  { id: "kettle_appliances", ar: "كاتل وأجهزة مطبخ", en: "Kettle & Appliances" },
+  { id: "tableware", ar: "أطباق وكوبايات ومعالق", en: "Tableware" },
+  { id: "cookware", ar: "حلل وأدوات طبخ", en: "Cookware" },
+  { id: "supplies", ar: "سكر وضيافة ومستلزمات", en: "Supplies & Hospitality" },
+  { id: "cleaning", ar: "مناديل ومناشف ومنظفات", en: "Cleaning & Towels" },
+  { id: "kitchen_other", ar: "أخرى للمطبخ", en: "Other Kitchen" },
+];
+
 export function getCommitteeLabel(id, lang = "ar") {
   const c = COMMITTEES.find((x) => x.id === id);
   if (!c) return id;

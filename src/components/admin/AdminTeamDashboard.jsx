@@ -7,19 +7,40 @@ import {
   POINTS_PER_ATTENDANCE,
   formatBirthDateArabic,
   getAvailableYears,
+  getInventoryStatus,
   getTelLink,
   getWhatsAppLink,
   isBirthdayThisMonth,
   isBirthdayToday,
 } from "../../lib/constants";
 
+function formatDashDateTime(val) {
+  if (!val) return "—";
+  const d = val?.toDate ? val.toDate() : new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString("ar-EG", { dateStyle: "short", timeStyle: "short" });
+}
+
+function getDashReturnTiming(checkoutVal, returnVal) {
+  if (!checkoutVal || !returnVal) return null;
+  const cDate = checkoutVal?.toDate ? checkoutVal.toDate() : new Date(checkoutVal);
+  const rDate = returnVal?.toDate ? returnVal.toDate() : new Date(returnVal);
+  if (Number.isNaN(cDate.getTime()) || Number.isNaN(rDate.getTime())) return null;
+  const dc = new Date(cDate.getFullYear(), cDate.getMonth(), cDate.getDate()).getTime();
+  const dr = new Date(rDate.getFullYear(), rDate.getMonth(), rDate.getDate()).getTime();
+  const diffDays = Math.round((dr - dc) / 86400000);
+  return { sameDay: diffDays === 0, diffDays };
+}
+
 export default function AdminTeamDashboard({ onJumpToTab }) {
-  const { isSuperAdmin, adminTeamIds, adminSchoolIds, mergedTeams } = useAuth();
+  const { isSuperAdmin, isWarehouseMember, adminTeamIds, adminSchoolIds, mergedTeams } = useAuth();
   const [students, setStudents] = useState([]);
   const [meetings, setMeetings] = useState([]);
   const [availability, setAvailability] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [excuses, setExcuses] = useState([]);
+  const [invItems, setInvItems] = useState([]);
+  const [whCheckouts, setWhCheckouts] = useState([]);
   const [selectedTeamFilter, setSelectedTeamFilter] = useState("");
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(0); // 0 = كل الشهور
@@ -59,6 +80,25 @@ export default function AdminTeamDashboard({ onJumpToTab }) {
     if (adminTeamIds.length > 0) return onSnapshot(query(collection(db, "excuses"), where("teamId", "in", adminTeamIds.slice(0, 10))), done);
     if (adminSchoolIds.length > 0) return onSnapshot(query(collection(db, "excuses"), where("schoolId", "in", adminSchoolIds.slice(0, 10))), done);
   }, [isSuperAdmin, adminTeamIds.join(","), adminSchoolIds.join(",")]);
+
+  // متابعة لحظية للمخزن الرياضي وقسم المطبخ والعُهَد والمفقودات
+  useEffect(() => {
+    if (!isWarehouseMember) return;
+    const u1 = onSnapshot(collection(db, "inventory"), (s) => setInvItems(s.docs.map((d) => ({ id: d.id, ...d.data() }))));
+    const u2 = onSnapshot(query(collection(db, "warehouseCheckouts"), orderBy("createdAt", "desc")), (s) =>
+      setWhCheckouts(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+    );
+    return () => { u1(); u2(); };
+  }, [isWarehouseMember]);
+
+  const whAlerts = useMemo(() => {
+    const outNow = whCheckouts.filter((c) => c.status !== "returned");
+    const withIssues = whCheckouts.filter((c) => c.status === "returned" && c.returnStatus !== "complete");
+    const lowSports = invItems.filter((it) => (it.section || "sports") === "sports" && getInventoryStatus(it.availableQty ?? it.quantity, it.quantity).key !== "available");
+    const lowKitchen = invItems.filter((it) => it.section === "kitchen" && getInventoryStatus(it.availableQty ?? it.quantity, it.quantity).key !== "available");
+    const recentAttention = [...outNow, ...withIssues].slice(0, 6);
+    return { outNow, withIssues, lowSports, lowKitchen, recentAttention };
+  }, [whCheckouts, invItems]);
 
   const currentYear = new Date().getFullYear();
   const availableYears = useMemo(() => getAvailableYears(attendance, 2025), [attendance]);
@@ -193,6 +233,104 @@ export default function AdminTeamDashboard({ onJumpToTab }) {
       )}
 
       {/* لوحة الشرف */}
+      {/* متابعة حية للمخزن الرياضي وقسم المطبخ (المفقودات والعُهَد) */}
+      {isWarehouseMember && (
+        <section className="card p-5 space-y-4 border border-gold-500/40">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display font-bold text-teal-950 dark:text-gold-400">
+                📦🍳 متابعة المخزن والمطبخ (العُهَد والمفقودات)
+              </h3>
+              <p className="font-body text-xs opacity-60">
+                بتسمّع لحظياً بكل حاجة خرجت، رجعت إمتى ومين استلمها، ولو فيه أي مفقودات في الرياضي أو المطبخ.
+              </p>
+            </div>
+            {onJumpToTab && (
+              <button
+                type="button"
+                onClick={() => onJumpToTab("warehouse")}
+                className="bg-teal-900 text-sand-50 px-3.5 py-1.5 rounded-xl text-xs font-body font-bold"
+              >
+                فتح المخزن والمطبخ ←
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 text-center">
+            <div className="bg-gold-500/15 rounded-xl p-3">
+              <p className="font-display font-extrabold text-2xl text-teal-950 dark:text-gold-400">{whAlerts.outNow.length}</p>
+              <p className="text-[11px] font-body opacity-75">⏳ عُهدة لسه مرجعتش</p>
+            </div>
+            <div className="bg-bad/10 rounded-xl p-3">
+              <p className="font-display font-extrabold text-2xl text-bad">{whAlerts.withIssues.length}</p>
+              <p className="text-[11px] font-body text-bad/90">⚠️ أحداث فيها مفقودات / تلف</p>
+            </div>
+            <div className="bg-sand-50 dark:bg-white/5 rounded-xl p-3">
+              <p className="font-display font-extrabold text-2xl text-teal-900 dark:text-sand-50">{whAlerts.lowSports.length}</p>
+              <p className="text-[11px] font-body opacity-70">📦 نواقص المخزن الرياضي</p>
+            </div>
+            <div className="bg-sand-50 dark:bg-white/5 rounded-xl p-3">
+              <p className="font-display font-extrabold text-2xl text-teal-900 dark:text-sand-50">{whAlerts.lowKitchen.length}</p>
+              <p className="text-[11px] font-body opacity-70">🍳 نواقص قسم المطبخ</p>
+            </div>
+          </div>
+
+          {whAlerts.recentAttention.length > 0 ? (
+            <div className="space-y-2">
+              {whAlerts.recentAttention.map((c) => {
+                const isRet = c.status === "returned";
+                const timing = isRet ? getDashReturnTiming(c.checkoutAt, c.returnedAt) : null;
+                return (
+                  <div key={c.id} className={`rounded-xl p-3.5 border text-xs font-body space-y-1.5 ${isRet ? "bg-bad/5 border-bad/40" : "bg-gold-500/10 border-gold-500/40"}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <b className="text-sm text-teal-950 dark:text-gold-400">🎉 {c.eventTitle}</b>
+                        <span className="bg-white dark:bg-[#1E1417] px-2 py-0.5 rounded-full text-[10px] font-bold">
+                          {c.section === "kitchen" ? "🍳 مطبخ" : c.section === "mixed" ? "📦🍳 رياضي ومطبخ" : "📦 رياضي"}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isRet ? "bg-bad/15 text-bad" : "bg-gold-500 text-teal-950"}`}>
+                          {!isRet ? "⏳ لسه مرجعتش" : c.returnStatus === "missing" ? "⚠️ مفقودات" : "🔧 تلف"}
+                        </span>
+                        {timing && (
+                          <span className="bg-sand-100 dark:bg-white/10 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                            {timing.sameDay ? "✅ في نفس اليوم" : `📅 بعد ${timing.diffDays} يوم`}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] opacity-85">
+                      <span>👤 استلمها: <b>{c.receivedByName || "—"}</b></span>
+                      <span>🛡️ سلّمها: <b>{c.deliveredByName || "—"}</b></span>
+                      <span>🕒 الاستلام: <b dir="ltr">{formatDashDateTime(c.checkoutAt)}</b></span>
+                      {isRet && (
+                        <>
+                          <span>↩️ استلم المرتجع: <b>{c.returnedToName || "—"}</b></span>
+                          <span>🕒 الإرجاع: <b dir="ltr">{formatDashDateTime(c.returnedAt)}</b></span>
+                        </>
+                      )}
+                    </div>
+                    {(c.returnedItems || []).some((ri) => ri.missingQty > 0) && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {c.returnedItems.filter((ri) => ri.missingQty > 0).map((ri, i) => (
+                          <span key={i} className="bg-bad/15 text-bad px-2 py-0.5 rounded-full text-[10px] font-bold">
+                            {ri.name}: رجع {ri.returnedQty} · ناقص {ri.missingQty}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {c.missingDetails && <p className="text-[11px] text-bad font-semibold">⚠️ {c.missingDetails}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs font-body text-good bg-good/10 rounded-xl p-3 text-center font-bold">
+              ✅ مفيش أي عُهد معلقة أو مفقودات حالياً في المخزن أو المطبخ!
+            </p>
+          )}
+        </section>
+      )}
+
       <div className="grid md:grid-cols-2 gap-5">
         <section className="card p-5">
           <h3 className="font-display font-bold text-teal-950 dark:text-gold-400 mb-3">
