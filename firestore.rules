@@ -208,8 +208,15 @@ service cloud.firestore {
     }
 
     match /inventory/{itemId} {
-      allow read: if isNotBlocked();
-      allow create, update, delete: if isWarehouseAdmin();
+      allow read, create, update, delete: if isWarehouseAdmin();
+    }
+
+    match /warehouseCategories/{catId} {
+      allow read, create, update, delete: if isWarehouseAdmin();
+    }
+
+    match /warehouseCheckouts/{checkoutId} {
+      allow read, create, update, delete: if isWarehouseAdmin();
     }
 
     match /reports/{reportId} {

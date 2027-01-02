@@ -49,7 +49,7 @@ function monthsBetween(startDate, endDate) {
 }
 
 export default function StudentDashboard() {
-  const { user, profile, mergedTeams, mergedSchools, isTeamAdmin, isSuperAdmin, isPendingLeader, updateProfileData } = useAuth();
+  const { user, profile, mergedTeams, mergedSchools, isTeamAdmin, isSuperAdmin, isWarehouseMember, isPendingLeader, updateProfileData } = useAuth();
   const { t, lang } = useSettings();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -102,7 +102,7 @@ export default function StudentDashboard() {
     ["community", t("المجموعة", "Group"), "💬"],
     ["reports", t("التقارير", "Reports"), "📑"],
     ["leaders", t("القادة", "Leaders"), "⭐"],
-    ["warehouse", t("المخزن", "Store"), "📦"],
+    ...(isWarehouseMember ? [["warehouse", t("المخزن", "Store"), "📦"]] : []),
     ["profile", t("حسابي", "Profile"), "👤"],
   ];
 
@@ -465,7 +465,7 @@ export default function StudentDashboard() {
                 ["attendance", "📊", t("حضوري", "Points")],
                 ["reports", "📑", t("التقارير", "Reports")],
                 ["leaders", "⭐", t("القادة", "Leaders")],
-                ["warehouse", "📦", t("المخزن", "Store")],
+                ...(isWarehouseMember ? [["warehouse", "📦", t("المخزن", "Store")]] : []),
                 ["media", "🎵", t("الترانيم", "Hymns")],
                 ["suggestions", "💌", t("اقتراح سري", "Feedback")],
               ].map(([key, icon, label]) => (
@@ -786,7 +786,7 @@ export default function StudentDashboard() {
         {activeTab === "leaders" && <Leaders embedded />}
 
         {/* ====== TAB: WAREHOUSE ====== */}
-        {activeTab === "warehouse" && <Warehouse embedded />}
+        {activeTab === "warehouse" && isWarehouseMember && <Warehouse embedded />}
 
         {/* ====== TAB: PROFILE & EXCUSES ====== */}
         {activeTab === "profile" && (

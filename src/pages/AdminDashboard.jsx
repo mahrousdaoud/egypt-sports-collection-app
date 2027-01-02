@@ -146,7 +146,9 @@ export default function AdminDashboard() {
               {t("🏠 الرئيسية / حضوري / المجموعة / أحداثنا", "🏠 Home / Points / Group / Our Events")}
             </Link>
             <Link to="/leaders" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("⭐ القادة", "⭐ Leaders")}</Link>
-            <Link to="/warehouse" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📦 المخزن", "📦 Warehouse")}</Link>
+            {isWarehouseMember && (
+              <Link to="/warehouse" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📦 المخزن", "📦 Warehouse")}</Link>
+            )}
             <Link to="/reports" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📑 التقارير", "📑 Reports")}</Link>
             <Link to="/devotionals" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("📖 التأمل", "📖 Reflections")}</Link>
             <Link to="/birthdays" className="px-3 py-1 rounded-lg bg-white dark:bg-[#1E1417] border border-ink/10 dark:border-white/10 text-xs font-body font-bold">{t("🎂 أعياد الميلاد", "🎂 Birthdays")}</Link>

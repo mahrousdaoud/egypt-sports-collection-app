@@ -64,7 +64,7 @@ function resolveNotifLink(n) {
 }
 
 export default function TopBar({ title }) {
-  const { user, profile, isAnyAdmin, isSuperAdmin, isPledgeOfficer, isExcuseOfficer, isTeamAdmin, adminTeamIds, excuseOfficerTeamIds, signOut } = useAuth();
+  const { user, profile, isAnyAdmin, isSuperAdmin, isPledgeOfficer, isExcuseOfficer, isTeamAdmin, isWarehouseMember, adminTeamIds, excuseOfficerTeamIds, signOut } = useAuth();
   const { t, lang, toggleLang, isDark, toggleTheme } = useSettings();
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
@@ -316,7 +316,9 @@ export default function TopBar({ title }) {
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <Link to="/" className="text-xs font-body text-teal-100/85 hover:text-white hidden sm:inline">{t("الرئيسية", "Home")}</Link>
           <Link to="/leaders" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("القادة", "Leaders")}</Link>
-          <Link to="/warehouse" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("المخزن", "Warehouse")}</Link>
+          {isWarehouseMember && (
+            <Link to="/warehouse" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("المخزن", "Warehouse")}</Link>
+          )}
           <Link to="/reports" className="text-xs font-body text-teal-100/85 hover:text-white hidden lg:inline">{t("التقارير", "Reports")}</Link>
           <Link to="/devotionals" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("التأمل", "Reflections")}</Link>
           <Link to="/birthdays" className="text-xs font-body text-teal-100/85 hover:text-white hidden md:inline">{t("أعياد الميلاد", "Birthdays")}</Link>

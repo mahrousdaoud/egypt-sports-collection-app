@@ -86,7 +86,7 @@ function PendingApprovalScreen({ rejected = false }) {
 }
 
 function Gate() {
-  const { user, profile, loading, isAnyAdmin, isBlocked, isPendingApproval, isRejectedApproval, signOut } = useAuth();
+  const { user, profile, loading, isAnyAdmin, isWarehouseMember, isBlocked, isPendingApproval, isRejectedApproval, signOut } = useAuth();
   const { t } = useSettings();
   const [bioUnlockedUid, setBioUnlockedUid] = useState("");
 
@@ -124,7 +124,7 @@ function Gate() {
       <Route path="/about" element={<Welcome />} />
       <Route path="/regulations" element={<Regulations />} />
       <Route path="/leaders" element={<Leaders />} />
-      <Route path="/warehouse" element={<Warehouse />} />
+      <Route path="/warehouse" element={isWarehouseMember ? <Warehouse /> : <Navigate to="/" replace />} />
       <Route path="/reports" element={<Reports />} />
       <Route path="/devotionals" element={<Devotionals />} />
       <Route path="/birthdays" element={<Birthdays />} />
