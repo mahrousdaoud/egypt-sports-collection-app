@@ -25,6 +25,12 @@ service cloud.firestore {
       );
     }
 
+    function isPrimaryOwner() {
+      return signedIn() && isNotBlocked() &&
+        'email' in request.auth.token &&
+        request.auth.token.email.lower() == 'shadydawoud577@gmail.com';
+    }
+
     function isSuperAdmin() {
       return signedIn() && isNotBlocked() &&
         (
@@ -460,7 +466,7 @@ service cloud.firestore {
     }
 
     match /suggestions/{suggestionId} {
-      allow read, update, delete: if isSuperAdmin();
+      allow read, update, delete: if isPrimaryOwner();
       allow create: if isNotBlocked() && request.resource.data.get('authorId', '') == request.auth.uid;
     }
 

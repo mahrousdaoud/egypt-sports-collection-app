@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "../lib/firebase";
+import { db, isAdminEmail } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import TopBar from "../components/TopBar";
@@ -28,10 +28,11 @@ import Suggestions from "./Suggestions";
 
 export default function AdminDashboard() {
   const {
-    isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer,
+    user, isSuperAdmin, isTeamAdmin, isSchoolAdmin, isPledgeOfficer,
     isExcuseOfficer, isWarehouseMember, isReportsAdmin, isDevotionalAdmin, isBirthdayAdmin,
     adminTeamIds, excuseOfficerTeamIds,
   } = useAuth();
+  const isOwner = !!user && isAdminEmail(user.email);
   const { t } = useSettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const isFullTeamOrSchool = isSuperAdmin || isTeamAdmin || isSchoolAdmin;
@@ -118,8 +119,10 @@ export default function AdminDashboard() {
     ...(isFullTeamOrSchool ? [
       ["leaders", t("⭐ القادة", "⭐ Leaders"), <Leaders embedded />],
     ] : []),
-    ...(isSuperAdmin ? [
+    ...(isOwner ? [
       ["suggestions", t("💌 صندوق الاقتراحات", "💌 Suggestions"), <Suggestions embedded />],
+    ] : []),
+    ...(isSuperAdmin ? [
       ["backup", t("💾 ملخص وBackup", "💾 Summary & Backup"), <AdminBackupSummary />],
       ["access", t(`🛡️ طلبات الأدمن${pendingLeadersCount ? ` (${pendingLeadersCount})` : ""}`, `🛡️ Requests${pendingLeadersCount ? ` (${pendingLeadersCount})` : ""}`), <AdminAccess />],
       ["settings", t("⚙️ الإعدادات والصلاحيات", "⚙️ Settings"), <AdminSettings />],

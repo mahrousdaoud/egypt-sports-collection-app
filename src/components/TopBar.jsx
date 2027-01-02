@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { arrayUnion, collection, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { Link, useNavigate } from "react-router-dom";
-import { db } from "../lib/firebase";
+import { db, isAdminEmail } from "../lib/firebase";
 import { useAuth } from "../context/AuthContext";
 import { useSettings } from "../context/AppSettingsContext";
 import { isBirthdayToday } from "../lib/constants";
@@ -218,6 +218,7 @@ export default function TopBar({ title }) {
         .filter((n) => {
           // إشعار خاص بشخص محدد فقط (مثل قبول أو رفض اعتذار)
           if (n.targetUserId) return n.targetUserId === user.uid;
+          if (n.type === "suggestion") return isAdminEmail(user.email);
           if (n.targetTeamId === "super_admin") return isSuperAdmin;
           if (!matchesNotifPref(n, notifPrefs)) return false;
           if (!n.targetTeamId || n.targetTeamId === "all") return true;
